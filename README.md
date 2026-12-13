@@ -1,0 +1,37 @@
+# Breakline
+
+Sea temperature, temperature breaks and your GPS position on an iPad, working with no reception. **Not for navigation.**
+
+App: https://camchurch2020-spec.github.io/breakline/
+
+## Put it on the iPad (once)
+1. Open the link above in **Safari**.
+2. Share button → **Add to Home Screen** → Add.
+3. Open **Breakline from the home screen**. It keeps its own storage, separate from Safari.
+4. Allow location when asked.
+
+## Before every trip (needs internet)
+1. Open Breakline from the home screen.
+2. Tap **Download for trip** and wait for **✓ Ready for offline**. The first time is about 30 MB (the map); after that only a few hundred KB.
+
+Tap **Centre on me** once to allow the compass, and **Keep screen on** while fishing. A locked screen stops the GPS and the track.
+
+## Test it offline
+Flight mode on → close the app completely (swipe it away) → reopen from the home screen. The map, three days of temperature and the breaks should all be there.
+
+## What the data is
+- Temperature: NASA JPL MUR, daily, about 1 km, **about 2 days behind**. It fills cloud gaps, so it is smoothed.
+- Breaks: worked out in the app from that temperature. They are not NOAA's front product, and sharp or weak fronts can be softened or missed.
+- Map and seamarks: © OpenStreetMap contributors (ODbL), map tiles by Protomaps. Seamarks are not an official chart.
+
+## Change the app
+```bash
+npm install
+```
+```bash
+npm test
+```
+```bash
+npm run deploy
+```
+Refresh the seamarks with `node scripts/seamarks.mjs`. The full spec and its Python work are on the local `full-version` branch.
