@@ -101,6 +101,15 @@ export async function startMarks(map: maplibregl.Map, temperatureAt: (at: LonLat
     const w = hit && waypoints.find((o) => o.id === hit.properties.id);
     if (w) return showWaypoint(w);
     const at: LonLat = [e.lngLat.lng, e.lngLat.lat];
+    const line = map.queryRenderedFeatures([[x - 14, y - 14], [x + 14, y + 14]], { layers: ['breaks', 'break-labels'].filter((id) => map.getLayer(id)) })
+      .find((f) => f.layer.id === 'breaks');
+    if (line) {
+      const { jump, warm, cold } = line.properties;
+      return show(at, [
+        el('strong', `Break +${Number(jump).toFixed(1)}°`),
+        el('div', `Warm side ${Number(warm).toFixed(1)} °C · cold side ${Number(cold).toFixed(1)} °C`),
+      ]);
+    }
     const temp = temperatureAt(at);
     show(at, temp ? [el('strong', temp)] : []);
   });

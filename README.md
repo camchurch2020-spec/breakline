@@ -28,7 +28,7 @@ Flight mode on → close the app completely (swipe it away) → reopen from the 
 ## What the data is
 - Temperature: NASA JPL MUR values from NOAA ERDDAP, daily, 0.01° (about 1 km), **about 2 days behind**. It fills cloud gaps, so it is smoothed.
 - NOAA's server only allows a browser to read it by running a small script from NOAA. The app does that in a sealed frame with no access to your saved data.
-- Breaks: worked out in the app from that temperature. They are not NOAA's front product, and sharp or weak fronts can be softened or missed.
+- Breaks: worked out in the app from that temperature when you download. The figure on a line is the warm side minus the cold side, each about 8 km out. Strong is 1 °C or more, medium 0.5–1 °C. Lines under 3 nm are dropped. Sharp or weak fronts can be softened or missed.
 - Map and seamarks: © OpenStreetMap contributors (ODbL), map tiles by Protomaps. Seamarks are not an official chart.
 
 ## Change the app

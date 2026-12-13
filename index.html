@@ -24,12 +24,13 @@
     <input type="range" id="sst-opacity" min="0" max="1" step="0.05" value="1" aria-label="Temperature opacity" />
     <label><input type="checkbox" id="breaks-on" checked /> Temperature breaks</label>
     <input type="range" id="breaks-opacity" min="0" max="1" step="0.05" value="1" aria-label="Breaks opacity" />
-    <select id="strength" aria-label="Which breaks to show">
-      <option value="strong">Strong breaks only</option>
-      <option value="normal" selected>Normal</option>
-      <option value="faint">Include faint ones</option>
+    <label for="strength">Break strength</label>
+    <select id="strength">
+      <option value="strong">Strong only (1 °C or more)</option>
+      <option value="medium" selected>Strong + medium (0.5 °C+)</option>
+      <option value="all">All</option>
     </select>
-    <label for="levels">Temperature lines (°C)</label>
+    <label for="levels">Isotherms at (°C)</label>
     <input type="text" id="levels" inputmode="decimal" placeholder="e.g. 19, 20.5" />
     <label><input type="checkbox" id="seamarks-on" checked /> Seamarks (zoom in)</label>
     <button id="night">Night mode</button>

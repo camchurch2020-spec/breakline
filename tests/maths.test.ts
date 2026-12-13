@@ -1,42 +1,69 @@
 import { describe, expect, it } from 'vitest';
-import { findBreaks, isotherm, smooth } from '../src/fronts';
+import { classOf } from '../src/breaks';
+import { chaikin, DEFAULTS, findBreaks, isotherm, simplify, smooth } from '../src/fronts';
 import { cellKm, NODATA, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from '../src/sst';
 
 const W = 60;
 const H = 60;
 const grid = (f: (x: number, y: number) => number) =>
   Float32Array.from({ length: W * H }, (_, i) => f(i % W, Math.floor(i / W)));
-const opt = { strong: 0.3, weak: 0.1, minLengthKm: 5, sigma: 1.2 };
 const km = (): [number, number] => [1, 1];
+const opt = { ...DEFAULTS, high: 0.3, low: 0.1, minLengthKm: 5 };
+const run = (v: Float32Array, cell = km) => findBreaks(v, W, H, cell, opt);
 
 describe('breaks', () => {
-  it('finds a known front within one pixel', () => {
-    // 18 °C left of x = 30, 20 °C right of it.
-    const lines = findBreaks(grid((x) => (x < 30 ? 18 : 20)), W, H, km, opt);
-    expect(lines.length).toBeGreaterThan(40);
-    for (const [[x]] of lines) expect(Math.abs(x - 30)).toBeLessThanOrEqual(1);
+  it('finds a known front within one pixel, as one line with the right jump', () => {
+    const found = run(grid((x) => (x < 30 ? 18 : 20)));
+    expect(found).toHaveLength(1);
+    for (const [x] of found[0].line) expect(Math.abs(x - 30)).toBeLessThanOrEqual(1);
+    expect(found[0].jump).toBeCloseTo(2, 5);
+    expect(found[0].warm).toBeCloseTo(20, 5);
+    expect(found[0].cold).toBeCloseTo(18, 5);
+  });
+  it('gives a smooth line, not stairs, on a diagonal front', () => {
+    const [found] = run(grid((x, y) => (x + 0.5 * y < 45 ? 18 : 20)));
+    let worstTurn = 0;
+    for (let i = 2; i < found.line.length; i++) {
+      const [a, b, c] = [found.line[i - 2], found.line[i - 1], found.line[i]];
+      const turn = Math.atan2(c[1] - b[1], c[0] - b[0]) - Math.atan2(b[1] - a[1], b[0] - a[0]);
+      worstTurn = Math.max(worstTurn, Math.abs(Math.atan2(Math.sin(turn), Math.cos(turn))));
+    }
+    expect((worstTurn * 180) / Math.PI).toBeLessThan(25);
   });
   it('finds nothing in uniform water', () => {
-    expect(findBreaks(grid(() => 19), W, H, km, opt)).toEqual([]);
+    expect(run(grid(() => 19))).toEqual([]);
   });
   it('makes no false break around land or gaps', () => {
-    const holed = grid((x, y) => (Math.hypot(x - 30, y - 30) < 8 || x < 5 ? NaN : 19));
-    expect(findBreaks(holed, W, H, km, opt)).toEqual([]);
+    expect(run(grid((x, y) => (Math.hypot(x - 30, y - 30) < 8 || x < 5 ? NaN : 19)))).toEqual([]);
+  });
+  it('drops lines shorter than the minimum length', () => {
+    const step = grid((x) => (x < 30 ? 18 : 20));
+    expect(findBreaks(step, W, H, km, { ...opt, minLengthKm: 100 })).toEqual([]);
   });
   it('measures gradient per km, not per pixel', () => {
-    const ramp = grid((x) => 18 + 0.2 * x); // 0.2 °C per pixel
     const peaked = grid((x) => 18 + 3 * Math.tanh((x - 30) / 10)); // 0.3 °C per pixel at most
-    expect(findBreaks(ramp, W, H, km, opt)).toEqual([]);
-    expect(findBreaks(peaked, W, H, () => [0.5, 0.5], opt).length).toBeGreaterThan(0); // 0.6 °C/km
-    expect(findBreaks(peaked, W, H, () => [2, 2], opt)).toEqual([]); // 0.15 °C/km
+    expect(run(peaked, () => [0.5, 0.5]).length).toBeGreaterThan(0); // 0.6 °C/km
+    expect(run(peaked, () => [4, 4])).toEqual([]); // 0.075 °C/km
+  });
+  it('classes by temperature jump', () => {
+    expect([1.2, 1, 0.9, 0.5, 0.4].map(classOf)).toEqual(['strong', 'strong', 'medium', 'medium', 'weak']);
   });
 });
 
-describe('isotherms and smoothing', () => {
-  it('puts the 19 °C line where the ramp crosses 19', () => {
+describe('lines, isotherms and smoothing', () => {
+  it('simplifies a straight run to its ends and keeps a corner', () => {
+    expect(simplify([[0, 0], [1, 0.1], [2, 0], [3, 0], [3, 3]], 0.3)).toEqual([[0, 0], [3, 0], [3, 3]]);
+  });
+  it('rounds a corner without moving the ends', () => {
+    const out = chaikin([[0, 0], [4, 0], [4, 4]], 3);
+    expect(out[0]).toEqual([0, 0]);
+    expect(out[out.length - 1]).toEqual([4, 4]);
+    expect(out).not.toContainEqual([4, 0]);
+  });
+  it('puts one continuous 19 °C line where the ramp crosses 19', () => {
     const lines = isotherm(grid((x) => 18 + 0.1 * x), W, H, 19.05);
-    expect(lines.length).toBe(H - 1);
-    for (const [[x]] of lines) expect(x).toBeCloseTo(11, 4);
+    expect(lines).toHaveLength(1);
+    for (const [x] of lines[0]) expect(x).toBeCloseTo(11, 4);
   });
   it('keeps land as land', () => {
     const s = smooth(grid((x) => (x < 10 ? NaN : 19)), W, H, 1.5);

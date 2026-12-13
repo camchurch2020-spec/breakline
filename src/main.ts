@@ -2,12 +2,13 @@ import type * as maplibregl from 'maplibre-gl';
 import { registerSW } from 'virtual:pwa-register';
 import './style.css';
 import { BASEMAP_URL, BASEMAP_VERSION, DAYS } from './config';
-import { findBreaks, isotherm, smooth, type Line } from './fronts';
+import { BREAKS_VERSION, detectBreaks, type BreakCollection } from './breaks';
+import { isotherm, smooth } from './fronts';
 import { createMap } from './map';
 import { startGps } from './gps';
 import { startMarks } from './marks';
 import { fetchGrid, latestTime } from './noaa';
-import { cellKm, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
+import { toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
 import { PALETTE, SstLayer } from './sstLayer';
 import { get, put, type Trip } from './store';
 
@@ -15,7 +16,6 @@ registerSW({ immediate: true });
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const DAY_MS = 86_400_000;
-const STRENGTH: Record<string, number> = { strong: 0.12, normal: 0.07, faint: 0.04 }; // °C per km
 const dateLabel = (date: string) =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
@@ -47,25 +47,69 @@ function paintSst(grid: Grid) {
   stretch();
 }
 
-const toGeo = (grid: Grid, lines: Line[]): GeoJSON.Feature => ({
-  type: 'Feature',
-  properties: {},
-  geometry: { type: 'MultiLineString', coordinates: lines.map((l) => l.map(([x, y]) => toLonLat(grid, x, y))) },
-});
+type Day = NonNullable<typeof trip>['days'][number];
 
-function drawBreaks(grid: Grid) {
-  const strong = STRENGTH[$<HTMLSelectElement>('strength').value];
-  const lines = findBreaks(toCelsius(grid), grid.width, grid.height, (row) => cellKm(grid, row), {
-    strong, weak: strong / 2, minLengthKm: 8, sigma: 1.5,
-  });
-  (map.getSource('breaks') as maplibregl.GeoJSONSource).setData(toGeo(grid, lines));
+/** Days saved by an earlier version have no break lines yet, or out-of-date ones. */
+async function ensureBreaks() {
+  if (!trip || trip.days.every((d) => d.breaksVersion === BREAKS_VERSION)) return;
+  for (const d of trip.days) {
+    d.breaks = detectBreaks(d.grid);
+    d.breaksVersion = BREAKS_VERSION;
+  }
+  await put('trip', trip);
+}
+
+const strength = () => $<HTMLSelectElement>('strength').value;
+const shown = (kind: string) => strength() === 'all' || kind === 'strong' || (strength() === 'medium' && kind === 'medium');
+
+function filterBreaks() {
+  const filter: maplibregl.FilterSpecification | null =
+    strength() === 'all' ? null : strength() === 'strong' ? ['==', ['get', 'class'], 'strong'] : ['!=', ['get', 'class'], 'weak'];
+  for (const id of ['breaks', 'breaks-casing']) map.setFilter(id, filter);
+  labelBreaks();
+}
+
+/** One label for each strong break, in the middle of the part of it that is on screen. */
+function labelBreaks() {
+  const lines: BreakCollection['features'] = trip?.days[day]?.breaks?.features ?? [];
+  const { clientWidth: width, clientHeight: height } = map.getContainer();
+  const features: GeoJSON.Feature[] = [];
+  for (const line of lines) {
+    if (line.properties.class !== 'strong' || !shown('strong')) continue;
+    const visible = line.geometry.coordinates.filter((c) => {
+      const p = map.project(c as [number, number]);
+      // Stay clear of the bars along the top and bottom.
+      return p.x > 40 && p.x < width - 40 && p.y > 100 && p.y < height - 110;
+    });
+    if (!visible.length) continue;
+    features.push({
+      type: 'Feature',
+      properties: { label: `+${line.properties.jump.toFixed(1)}°` },
+      geometry: { type: 'Point', coordinates: visible[visible.length >> 1] },
+    });
+  }
+  (map.getSource('break-labels') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features });
+}
+
+function drawBreaks(breaks: Day['breaks']) {
+  (map.getSource('breaks') as maplibregl.GeoJSONSource).setData(breaks ?? { type: 'FeatureCollection', features: [] });
+  filterBreaks();
 }
 
 function drawIsotherms(grid: Grid) {
   const levels = $<HTMLInputElement>('levels').value.split(/[,\s]+/).map(Number).filter((n) => n > 0);
-  const soft = smooth(toCelsius(grid), grid.width, grid.height, 1);
-  const lines = levels.flatMap((level) => isotherm(soft, grid.width, grid.height, level));
-  (map.getSource('isotherms') as maplibregl.GeoJSONSource).setData(toGeo(grid, lines));
+  const soft = levels.length ? smooth(toCelsius(grid), grid.width, grid.height, 1.5) : undefined;
+  (map.getSource('isotherms') as maplibregl.GeoJSONSource).setData({
+    type: 'FeatureCollection',
+    features: levels.map((level) => ({
+      type: 'Feature',
+      properties: { label: `${level}°` },
+      geometry: {
+        type: 'MultiLineString',
+        coordinates: isotherm(soft!, grid.width, grid.height, level).map((l) => l.map(([x, y]) => toLonLat(grid, x, y))),
+      },
+    })),
+  });
 }
 
 function showDay() {
@@ -74,7 +118,7 @@ function showDay() {
   $('date').textContent = current ? `Sea temperature: ${dateLabel(current.date)}` : 'No temperature data yet';
   if (!current) return;
   paintSst(current.grid);
-  drawBreaks(current.grid);
+  drawBreaks(current.breaks);
   drawIsotherms(current.grid);
 }
 
@@ -154,7 +198,8 @@ async function download() {
       say(`temperature for ${dateLabel(date)} (${back + 1} of ${DAYS})`);
       const grid = await fetchGrid(time);
       bytes += grid.values.byteLength;
-      days.push({ date, grid });
+      say(`break lines for ${dateLabel(date)}`);
+      days.push({ date, grid, breaks: detectBreaks(grid), breaksVersion: BREAKS_VERSION });
     }
 
     const next: Trip = { format: 2, downloadedAt: Date.now(), bytes, days };
@@ -202,36 +247,44 @@ function wireControls() {
       for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visibility);
     });
   $<HTMLInputElement>('sst-on').addEventListener('change', applySstOpacity);
-  toggle('breaks-on', ['breaks', 'breaks-casing']);
+  toggle('breaks-on', ['breaks', 'breaks-casing', 'break-labels']);
   toggle('seamarks-on', ['seamarks', 'seamark-names']);
   const opacity = (slider: string, apply: (v: number) => void) =>
     $<HTMLInputElement>(slider).addEventListener('input', (e) => apply(Number((e.target as HTMLInputElement).value)));
   opacity('sst-opacity', applySstOpacity);
   opacity('breaks-opacity', (v) => {
     map.setPaintProperty('breaks', 'line-opacity', v);
-    map.setPaintProperty('breaks-casing', 'line-opacity', v);
+    map.setPaintProperty('breaks-casing', 'line-opacity', 0.7 * v);
+    map.setPaintProperty('break-labels', 'text-opacity', v);
+    map.setPaintProperty('break-labels', 'icon-opacity', v);
   });
-  const redraw = (id: string, draw: (g: Grid) => void) => {
-    const input = $<HTMLInputElement>(id);
-    input.value = localStorage.getItem(id) ?? input.value;
+  const remembered = (id: string, apply: () => void) => {
+    const input = $<HTMLInputElement | HTMLSelectElement>(id);
+    input.value = localStorage.getItem(`setting-${id}`) ?? input.value;
     input.addEventListener('change', () => {
-      localStorage.setItem(id, input.value);
-      const current = trip?.days[day];
-      if (current) draw(current.grid);
+      localStorage.setItem(`setting-${id}`, input.value);
+      apply();
     });
   };
-  redraw('strength', drawBreaks);
-  redraw('levels', drawIsotherms);
+  remembered('strength', filterBreaks);
+  remembered('levels', () => {
+    const current = trip?.days[day];
+    if (current) drawIsotherms(current.grid);
+  });
   $('layers-button').addEventListener('click', () => ($('layers').hidden = !$('layers').hidden));
   $('download').addEventListener('click', () => void download());
 }
 
 wireControls();
 void showStatus();
-map.on('load', () => {
+map.on('load', async () => {
   // Above the sea colour, below the land.
   map.addLayer(sstLayer, map.getStyle().layers[1].id);
-  map.on('moveend', stretch);
+  map.on('moveend', () => {
+    stretch();
+    labelBreaks();
+  });
+  await ensureBreaks();
   showDay();
   void startGps(map);
   void startMarks(map, temperatureAt);

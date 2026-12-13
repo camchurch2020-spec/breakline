@@ -23,6 +23,31 @@ function addBasemapProtocol(saved: ArrayBuffer | undefined) {
   return archive.source.getKey();
 }
 
+/** Strong 2.5 px, medium 2 px, weak 1.5 px at zoom 8, growing a little with zoom. `extra` widens the casing. */
+function breakWidth(extra: number): maplibregl.ExpressionSpecification {
+  const at = (scale: number): maplibregl.ExpressionSpecification =>
+    ['match', ['get', 'class'], 'strong', 2.5 * scale + extra, 'medium', 2 * scale + extra, 1.5 * scale + extra];
+  return ['interpolate', ['linear'], ['zoom'], 6, at(0.9), 8, at(1), 13, at(1.6)];
+}
+
+/** A small dark rounded label that stretches to fit its text. */
+function addPill(map: maplibregl.Map) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 48;
+  canvas.height = 40;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(6, 18, 28, 0.9)';
+  ctx.beginPath();
+  ctx.roundRect(0, 0, 48, 40, 20);
+  ctx.fill();
+  map.addImage('pill', ctx.getImageData(0, 0, 48, 40), {
+    pixelRatio: 2,
+    stretchX: [[20, 28]],
+    stretchY: [[18, 22]],
+    content: [14, 8, 34, 32],
+  });
+}
+
 function style(key: string): maplibregl.StyleSpecification {
   const flavor = namedFlavor('dark');
   const base = (layers('base', flavor, { lang: 'en' }) as maplibregl.LayerSpecification[])
@@ -50,6 +75,7 @@ function style(key: string): maplibregl.StyleSpecification {
       },
       breaks: geo(),
       isotherms: geo(),
+      'break-labels': geo(),
       seamarks: geo(asset('seamarks.geojson')),
       track: geo(),
       waypoints: geo(),
@@ -57,14 +83,17 @@ function style(key: string): maplibregl.StyleSpecification {
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': '#0d2230' } },
       ...base.slice(0, firstLabel),
-      { id: 'isotherms', type: 'line', source: 'isotherms', paint: { 'line-color': '#ffffff', 'line-width': 1.5, 'line-dasharray': [3, 2] } },
       {
-        id: 'breaks-casing', type: 'line', source: 'breaks', layout: { 'line-cap': 'round' },
-        paint: { 'line-color': '#000000', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 12, 7] },
+        id: 'isotherms', type: 'line', source: 'isotherms', layout: { 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.75, 'line-dasharray': [4, 4] },
       },
       {
-        id: 'breaks', type: 'line', source: 'breaks', layout: { 'line-cap': 'round' },
-        paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1, 12, 3.5] },
+        id: 'breaks-casing', type: 'line', source: 'breaks', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#06121c', 'line-opacity': 0.7, 'line-width': breakWidth(2.5) },
+      },
+      {
+        id: 'breaks', type: 'line', source: 'breaks', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': ['match', ['get', 'class'], 'medium', '#ffe66d', '#ffffff'], 'line-width': breakWidth(0) },
       },
       ...base.slice(firstLabel),
       {
@@ -91,6 +120,19 @@ function style(key: string): maplibregl.StyleSpecification {
         id: 'seamark-names', type: 'symbol', source: 'seamarks', minzoom: 11,
         layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 1], 'text-anchor': 'top' },
         paint: { 'text-color': '#cfe3ea', 'text-halo-color': '#000000', 'text-halo-width': 1 },
+      },
+      {
+        id: 'isotherm-names', type: 'symbol', source: 'isotherms',
+        layout: { 'symbol-placement': 'line', 'symbol-spacing': 350, 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Medium'], 'text-size': 13 },
+        paint: { 'text-color': '#ffffff', 'text-halo-color': '#06121c', 'text-halo-width': 1.5 },
+      },
+      {
+        id: 'break-labels', type: 'symbol', source: 'break-labels',
+        layout: {
+          'text-field': ['get', 'label'], 'text-font': ['Noto Sans Medium'], 'text-size': 14,
+          'icon-image': 'pill', 'icon-text-fit': 'both', 'icon-text-fit-padding': [1, 4, 1, 4],
+        },
+        paint: { 'text-color': '#ffffff' },
       },
       { id: 'track', type: 'line', source: 'track', paint: { 'line-color': '#ff9f1c', 'line-width': 2.5 } },
       {
@@ -120,6 +162,8 @@ export function createMap(saved: ArrayBuffer | undefined) {
     attributionControl: { compact: true },
   });
   map.touchZoomRotate.disableRotation();
+  map.on('styleimagemissing', (e) => e.id === 'pill' && !map.hasImage('pill') && addPill(map));
+  map.once('load', () => !map.hasImage('pill') && addPill(map));
   map.addControl(new maplibregl.ScaleControl({ unit: 'nautical' }), 'bottom-left');
   return map;
 }
