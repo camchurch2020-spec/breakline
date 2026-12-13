@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+  <meta name="apple-mobile-web-app-title" content="Breakline" />
+  <meta name="theme-color" content="#0b1418" />
+  <link rel="apple-touch-icon" href="icon.png" />
+  <title>Breakline</title>
+  <script type="module" crossorigin src="./assets/index-ygitrQ9J.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BxVduynb.css">
+<link rel="manifest" href="./manifest.webmanifest"></head>
+<body>
+  <div id="map"></div>
+  <div id="top" class="panel">
+    <button id="download">Download for trip</button>
+    <span id="date"></span>
+    <span id="status"></span>
+    <span id="days"></span>
+    <button id="layers-button">Layers</button>
+  </div>
+  <div id="layers" class="panel" hidden>
+    <label><input type="checkbox" id="sst-on" checked /> Sea temperature</label>
+    <input type="range" id="sst-opacity" min="0" max="1" step="0.05" value="1" aria-label="Temperature opacity" />
+    <label><input type="checkbox" id="breaks-on" checked /> Temperature breaks</label>
+    <input type="range" id="breaks-opacity" min="0" max="1" step="0.05" value="1" aria-label="Breaks opacity" />
+    <select id="strength" aria-label="Which breaks to show">
+      <option value="strong">Strong breaks only</option>
+      <option value="normal" selected>Normal</option>
+      <option value="faint">Include faint ones</option>
+    </select>
+    <label for="levels">Temperature lines (°C)</label>
+    <input type="text" id="levels" inputmode="decimal" placeholder="e.g. 19, 20.5" />
+    <label><input type="checkbox" id="seamarks-on" checked /> Seamarks (zoom in)</label>
+  </div>
+  <div id="legend" class="panel" hidden>
+    <div id="ramp"></div>
+    <div class="ticks"><span id="lo"></span><span id="mid"></span><span id="hi"></span></div>
+  </div>
+  <div id="bottom" class="panel">
+    <span id="gps">Waiting for GPS…</span>
+    <button id="centre">Centre on me</button>
+    <button id="awake">Keep screen on</button>
+    <span id="nav">Not for navigation</span>
+  </div>
+</body>
+</html>
