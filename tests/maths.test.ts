@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classOf } from '../src/breaks';
 import { chaikin, DEFAULTS, findBreaks, isotherm, simplify, smooth } from '../src/fronts';
-import { cellKm, NODATA, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from '../src/sst';
+import { cellKm, gradientAt, NODATA, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from '../src/sst';
 
 const W = 60;
 const H = 60;
@@ -98,5 +98,14 @@ describe('the stored grid', () => {
     expect(visibleRange(g, { west: 175, south: -36.01, east: 175.02, north: -36 })).toEqual([18, expect.closeTo(19.5, 3)]);
     const [lo, hi] = visibleRange(g, { west: 175, south: -36, east: 175, north: -36 })!;
     expect(hi - lo).toBeCloseTo(0.6, 5);
+  });
+});
+
+describe('gradient at a point', () => {
+  it('reads °C per km from the stored values', () => {
+    // Warms 0.01 °C per column, and columns are about 0.9 km wide here.
+    const g: Grid = { width: 9, height: 9, west: 175, north: -36, step: 0.01, values: Int16Array.from({ length: 81 }, (_, i) => 18000 + 10 * (i % 9)) };
+    expect(gradientAt(g, 175.04, -36.04)).toBeCloseTo(0.01 / 0.9, 4);
+    expect(gradientAt(g, 175, -36)).toBeUndefined();
   });
 });

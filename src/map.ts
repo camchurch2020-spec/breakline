@@ -79,6 +79,8 @@ function style(key: string): maplibregl.StyleSpecification {
       seamarks: geo(asset('seamarks.geojson')),
       track: geo(),
       waypoints: geo(),
+      course: geo(),
+      measure: geo(),
     },
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': '#0d2230' } },
@@ -134,7 +136,22 @@ function style(key: string): maplibregl.StyleSpecification {
         },
         paint: { 'text-color': '#ffffff' },
       },
-      { id: 'track', type: 'line', source: 'track', paint: { 'line-color': '#ff9f1c', 'line-width': 2.5 } },
+      {
+        id: 'track', type: 'line', source: 'track', layout: { 'line-cap': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': 3, 'line-dasharray': [0.1, 2] },
+      },
+      {
+        id: 'course', type: 'line', source: 'course',
+        paint: { 'line-color': '#ffffff', 'line-width': 2, 'line-dasharray': [4, 3] },
+      },
+      {
+        id: 'measure', type: 'line', source: 'measure', filter: ['==', ['geometry-type'], 'LineString'],
+        paint: { 'line-color': '#7fd8e8', 'line-width': 3 },
+      },
+      {
+        id: 'measure-points', type: 'circle', source: 'measure', filter: ['==', ['geometry-type'], 'Point'],
+        paint: { 'circle-radius': 6, 'circle-color': '#0b1520', 'circle-stroke-color': '#7fd8e8', 'circle-stroke-width': 3 },
+      },
       {
         id: 'waypoints', type: 'circle', source: 'waypoints',
         paint: { 'circle-radius': 9, 'circle-color': '#ff3df0', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
@@ -159,11 +176,14 @@ export function createMap(saved: ArrayBuffer | undefined) {
     maxZoom: 13,
     dragRotate: false,
     pitchWithRotate: false,
-    attributionControl: { compact: true },
+    attributionControl: false,
   });
   map.touchZoomRotate.disableRotation();
   map.on('styleimagemissing', (e) => e.id === 'pill' && !map.hasImage('pill') && addPill(map));
   map.once('load', () => !map.hasImage('pill') && addPill(map));
   map.addControl(new maplibregl.ScaleControl({ unit: 'nautical' }), 'bottom-left');
+  map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+  // Credits start folded away behind the "i".
+  map.once('load', () => map.getContainer().querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
   return map;
 }

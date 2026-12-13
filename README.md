@@ -12,15 +12,18 @@ App: https://camchurch2020-spec.github.io/breakline/
 
 ## Before every trip (needs internet)
 1. Open Breakline from the home screen.
-2. Tap **Download for trip** and wait for **✓ Ready for offline**. The first time is about 35 MB (map and temperatures); after that about 4 MB.
+2. Tap **Download** and wait for **✓ Offline ready** at the top right. The first time is about 35 MB (map and temperatures); after that about 4 MB. Tap the tick to see the data dates. It turns amber when the data is more than 2 days old.
 
-Tap **Centre on me** once to allow the compass, and **Keep screen on** while fishing. A locked screen stops the GPS and the track.
+Tap the **target button** once to allow the compass, and turn on **Settings (cog) → Screen stays on** while fishing. A locked screen stops the GPS and the track.
 
 ## On the water
-- **Tap** the chart: temperature, distance and true bearing from you.
-- **Press and hold**: drop a waypoint. Tap it to rename or delete it.
-- **Layers → Night mode** dims the screen.
-- **Layers → Export GPX → Save GPX file** shares your waypoints and tracks, for Files, AirDrop or your chartplotter.
+- **Bottom bar**: speed, course, temperature at the boat, nearest break, position (tap it to change format).
+- **Tap** the chart: temperature, break strength, distance and true bearing from you.
+- **Waypoint** drops one at the boat; **press and hold** the chart drops one there. Tap it to rename or delete it.
+- **Measure**: tap two or more points. Tap Measure again to finish.
+- **N-UP / C-UP**: north up, or your course up with the chart following you.
+- **Layers**: temperature, breaks and their strength, isotherms, seamarks, track.
+- **Settings → Export GPX → Save GPX file** shares your waypoints and tracks, for Files, AirDrop or your chartplotter. Night mode is here too.
 
 ## Test it offline
 Flight mode on → close the app completely (swipe it away) → reopen from the home screen. The map, three days of temperature and the breaks should all be there.

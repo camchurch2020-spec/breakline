@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bearing, degMin, distanceNm, toGpx } from '../src/geo';
+import { bearing, bearingLabel, degMin, distanceNm, formatPosition, nearestOnLines, toGpx } from '../src/geo';
 
 describe('distance and bearing', () => {
   it('gives about 60 nm for one degree of latitude', () => {
@@ -33,5 +33,24 @@ describe('GPX', () => {
   it('splits the track where recording stopped', () => {
     expect(gpx.match(/<trkseg>/g)).toHaveLength(2);
     expect(gpx.match(/<trkpt /g)).toHaveLength(3);
+  });
+});
+
+describe('screen formats and nearest break', () => {
+  it('writes short positions and bearings', () => {
+    expect(formatPosition([175.04333, -36.14], 'dm')).toBe('36°08.4′S 175°02.6′E');
+    expect(formatPosition([175, -36.99999], 'dm')).toBe('37°00.0′S 175°00.0′E');
+    expect(formatPosition([175.04333, -36.14], 'decimal')).toBe('-36.1400, 175.0433');
+    expect(bearingLabel(38.2)).toBe('038°T');
+    expect(bearingLabel(359.8)).toBe('000°T');
+  });
+  it('finds the closest point on a line, between its vertices', () => {
+    // A north-south line one tenth of a degree east of us.
+    const found = nearestOnLines([175, -36], [[[175.1, -36.2], [175.1, -35.8]]])!;
+    expect(found.point[0]).toBeCloseTo(175.1, 6);
+    expect(found.point[1]).toBeCloseTo(-36, 6);
+    expect(found.nm).toBeCloseTo(0.1 * 60.04 * Math.cos((36 * Math.PI) / 180), 2);
+    expect(found.bearing).toBeCloseTo(90, 1);
+    expect(nearestOnLines([175, -36], [])).toBeUndefined();
   });
 });

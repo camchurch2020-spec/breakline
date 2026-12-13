@@ -33,6 +33,40 @@ export const degMin = (v: number, pos: string, neg: string) => {
   return `${Math.floor(total / 60000)}° ${((total % 60000) / 1000).toFixed(3)}′ ${v >= 0 ? pos : neg}`;
 };
 
+export const bearingLabel = (deg: number) => `${String(Math.round(deg) % 360).padStart(3, '0')}°T`;
+
+export type PositionFormat = 'dm' | 'decimal';
+/** "36°08.4′S 175°02.6′E", or decimal degrees. */
+export function formatPosition([lon, lat]: LonLat, format: PositionFormat): string {
+  if (format === 'decimal') return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  const part = (v: number, pos: string, neg: string) => {
+    const tenths = Math.round(Math.abs(v) * 600); // tenths of a minute, so 59.96′ carries over
+    return `${Math.floor(tenths / 600)}°${((tenths % 600) / 10).toFixed(1).padStart(4, '0')}′${v >= 0 ? pos : neg}`;
+  };
+  return `${part(lat, 'N', 'S')} ${part(lon, 'E', 'W')}`;
+}
+
+/** The closest point on any of the lines. Flat-earth maths, good over fishing distances. */
+export function nearestOnLines(from: LonLat, lines: number[][][]): { point: LonLat; nm: number; bearing: number } | undefined {
+  const k = Math.cos(rad(from[1]));
+  let best = Infinity;
+  let point: LonLat | undefined;
+  for (const line of lines)
+    for (let i = 1; i < line.length; i++) {
+      const ax = (line[i - 1][0] - from[0]) * k;
+      const ay = line[i - 1][1] - from[1];
+      const dx = (line[i][0] - line[i - 1][0]) * k;
+      const dy = line[i][1] - line[i - 1][1];
+      const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+      const d = (ax + t * dx) ** 2 + (ay + t * dy) ** 2;
+      if (d < best) {
+        best = d;
+        point = [from[0] + (ax + t * dx) / k, from[1] + ay + t * dy];
+      }
+    }
+  return point && { point, nm: distanceNm(from, point), bearing: bearing(from, point) };
+}
+
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const iso = (t: number) => new Date(t).toISOString();
 

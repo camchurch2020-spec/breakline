@@ -1,23 +1,32 @@
 import type * as maplibregl from 'maplibre-gl';
 import { registerSW } from 'virtual:pwa-register';
+import '@fontsource/inter/latin-400.css';
+import '@fontsource/inter/latin-600.css';
+import '@fontsource/inter/latin-700.css';
+import '@fontsource/inter/latin-ext-400.css';
 import './style.css';
 import { BASEMAP_URL, BASEMAP_VERSION, DAYS } from './config';
 import { BREAKS_VERSION, detectBreaks, type BreakCollection } from './breaks';
 import { isotherm, smooth } from './fronts';
+import { bearingLabel, formatPosition, nearestOnLines, type LonLat, type PositionFormat } from './geo';
 import { createMap } from './map';
-import { startGps } from './gps';
-import { startMarks } from './marks';
+import { currentBoat, startGps, wakeLock } from './gps';
+import { startMarks, type Reading } from './marks';
 import { fetchGrid, latestTime } from './noaa';
-import { toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
+import { gradientAt, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
 import { PALETTE, SstLayer } from './sstLayer';
 import { get, put, type Trip } from './store';
 
 registerSW({ immediate: true });
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const input = (id: string) => $<HTMLInputElement>(id);
 const DAY_MS = 86_400_000;
-const dateLabel = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const utc = (date: string, options: Intl.DateTimeFormatOptions) =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString('en-NZ', { ...options, timeZone: 'UTC' });
+/** "Fri 11 Dec", or "Thu 10" without the month. */
+const dayName = (date: string, month = true) =>
+  `${utc(date, { weekday: 'short' })} ${utc(date, { day: 'numeric' })}${month ? ` ${utc(date, { month: 'short' })}` : ''}`;
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 
 const saved = await get<Trip>('trip');
@@ -26,29 +35,25 @@ let day = 0;
 const savedBase = await get<{ version: string; data: ArrayBuffer }>('basemap');
 const map = createMap(savedBase?.data);
 const sstLayer = new SstLayer();
+type Day = NonNullable<typeof trip>['days'][number];
+const shownDay = (): Day | undefined => trip?.days[day];
 
+// ---- Temperature colours ----
 /** Stretch the colours to the water on screen. */
 function stretch() {
-  const current = trip?.days[day];
+  const current = shownDay();
   if (!current) return;
   const b = map.getBounds();
   const range = visibleRange(current.grid, { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
   if (!range) return;
   sstLayer.setRange(range);
   $('legend').hidden = false;
-  $('ramp').style.background = `linear-gradient(90deg, ${PALETTE.join(',')})`;
-  $('lo').textContent = `${range[0].toFixed(1)}°`;
-  $('mid').textContent = `${((range[0] + range[1]) / 2).toFixed(1)} °C`;
   $('hi').textContent = `${range[1].toFixed(1)}°`;
+  $('mid').textContent = `${((range[0] + range[1]) / 2).toFixed(1)}°`;
+  $('lo').textContent = `${range[0].toFixed(1)}°`;
 }
 
-function paintSst(grid: Grid) {
-  sstLayer.setData(grid, underCoast(toCelsius(grid), grid.width, grid.height));
-  stretch();
-}
-
-type Day = NonNullable<typeof trip>['days'][number];
-
+// ---- Breaks and isotherms ----
 /** Days saved by an earlier version have no break lines yet, or out-of-date ones. */
 async function ensureBreaks() {
   if (!trip || trip.days.every((d) => d.breaksVersion === BREAKS_VERSION)) return;
@@ -59,27 +64,28 @@ async function ensureBreaks() {
   await put('trip', trip);
 }
 
-const strength = () => $<HTMLSelectElement>('strength').value;
-const shown = (kind: string) => strength() === 'all' || kind === 'strong' || (strength() === 'medium' && kind === 'medium');
+const strength = () => input('strength').value;
+const shownLines = (): BreakCollection['features'] =>
+  (shownDay()?.breaks?.features ?? []).filter(
+    (f) => strength() === 'all' || f.properties.class === 'strong' || (strength() === 'medium' && f.properties.class === 'medium'),
+  );
 
-function filterBreaks() {
-  const filter: maplibregl.FilterSpecification | null =
-    strength() === 'all' ? null : strength() === 'strong' ? ['==', ['get', 'class'], 'strong'] : ['!=', ['get', 'class'], 'weak'];
-  for (const id of ['breaks', 'breaks-casing']) map.setFilter(id, filter);
+function drawBreaks() {
+  (map.getSource('breaks') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features: shownLines() });
   labelBreaks();
+  updateBar();
 }
 
 /** One label for each strong break, in the middle of the part of it that is on screen. */
 function labelBreaks() {
-  const lines: BreakCollection['features'] = trip?.days[day]?.breaks?.features ?? [];
   const { clientWidth: width, clientHeight: height } = map.getContainer();
   const features: GeoJSON.Feature[] = [];
-  for (const line of lines) {
-    if (line.properties.class !== 'strong' || !shown('strong')) continue;
+  for (const line of shownLines()) {
+    if (line.properties.class !== 'strong') continue;
     const visible = line.geometry.coordinates.filter((c) => {
       const p = map.project(c as [number, number]);
-      // Stay clear of the bars along the top and bottom.
-      return p.x > 40 && p.x < width - 40 && p.y > 100 && p.y < height - 110;
+      // Stay clear of the bars and the round buttons.
+      return p.x > 40 && p.x < width - 100 && p.y > 90 && p.y < height - 90;
     });
     if (!visible.length) continue;
     features.push({
@@ -91,36 +97,61 @@ function labelBreaks() {
   (map.getSource('break-labels') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features });
 }
 
-function drawBreaks(breaks: Day['breaks']) {
-  (map.getSource('breaks') as maplibregl.GeoJSONSource).setData(breaks ?? { type: 'FeatureCollection', features: [] });
-  filterBreaks();
-}
-
-function drawIsotherms(grid: Grid) {
-  const levels = $<HTMLInputElement>('levels').value.split(/[,\s]+/).map(Number).filter((n) => n > 0);
-  const soft = levels.length ? smooth(toCelsius(grid), grid.width, grid.height, 1.5) : undefined;
+function drawIsotherms() {
+  const grid: Grid | undefined = shownDay()?.grid;
+  const levels = input('levels').value.split(/[,\s]+/).map(Number).filter((n) => n > 0);
+  const soft = grid && levels.length ? smooth(toCelsius(grid), grid.width, grid.height, 1.5) : undefined;
   (map.getSource('isotherms') as maplibregl.GeoJSONSource).setData({
     type: 'FeatureCollection',
-    features: levels.map((level) => ({
+    features: (soft ? levels : []).map((level) => ({
       type: 'Feature',
       properties: { label: `${level}°` },
       geometry: {
         type: 'MultiLineString',
-        coordinates: isotherm(soft!, grid.width, grid.height, level).map((l) => l.map(([x, y]) => toLonLat(grid, x, y))),
+        coordinates: isotherm(soft!, grid!.width, grid!.height, level).map((l) => l.map(([x, y]) => toLonLat(grid!, x, y))),
       },
     })),
   });
 }
 
 function showDay() {
-  const current = trip?.days[day];
-  document.querySelectorAll<HTMLButtonElement>('#days button').forEach((b, i) => b.classList.toggle('on', i === day));
-  $('date').textContent = current ? `Sea temperature: ${dateLabel(current.date)}` : 'No temperature data yet';
+  document.querySelectorAll<HTMLButtonElement>('#days button').forEach((b) => b.classList.toggle('on', Number(b.dataset.day) === day));
+  const current = shownDay();
   if (!current) return;
-  paintSst(current.grid);
-  drawBreaks(current.breaks);
-  drawIsotherms(current.grid);
+  sstLayer.setData(current.grid, underCoast(toCelsius(current.grid), current.grid.width, current.grid.height));
+  stretch();
+  drawBreaks();
+  drawIsotherms();
 }
+
+function read([lon, lat]: LonLat): Reading {
+  const grid = shownDay()?.grid;
+  return grid ? { temp: valueAt(grid, lon, lat), gradient: gradientAt(grid, lon, lat) } : {};
+}
+
+// ---- Bottom data bar ----
+let positionFormat = (localStorage.getItem('position-format') as PositionFormat | null) ?? 'dm';
+let gpsProblem: string | undefined = 'Waiting for GPS';
+
+const reading = (id: string, value: string, unit = '') => {
+  $(id).replaceChildren(value, Object.assign(document.createElement('small'), { textContent: unit }));
+};
+
+function updateBar() {
+  const boat = currentBoat();
+  reading('sog', boat ? boat.sog.toFixed(1) : '—', boat ? ' kn' : '');
+  const cog = boat?.cog === undefined ? undefined : bearingLabel(boat.cog);
+  reading('cog', cog ? cog.slice(0, -1) : '—', cog ? 'T' : '');
+  const temp = boat && read(boat.at).temp;
+  reading('boat-sst', temp === undefined ? '—' : temp.toFixed(1), temp === undefined ? '' : ' °C');
+  const nearest = boat && nearestOnLines(boat.at, shownLines().map((f) => f.geometry.coordinates));
+  reading('nearest', nearest ? `${nearest.nm.toFixed(1)} nm` : '—', nearest ? ` ${bearingLabel(nearest.bearing)}` : '');
+  $('position').textContent = boat ? formatPosition(boat.at, positionFormat) : (gpsProblem ?? 'Waiting for GPS');
+}
+
+// ---- Offline status and download ----
+let progress = '';
+let failure = '';
 
 /** True once the app itself is saved for offline. Without that, saved data is no use. */
 async function appSaved(waitMs: number) {
@@ -133,41 +164,58 @@ async function appSaved(waitMs: number) {
 }
 
 async function showStatus() {
-  const status = $('status');
-  status.className = '';
-  $('days').replaceChildren(
-    ...(trip?.days ?? []).map((d, i) => {
-      const b = document.createElement('button');
-      b.textContent = dateLabel(d.date);
-      b.onclick = () => ((day = i), showDay());
-      return b;
-    }),
-  );
-  if (!trip) {
-    status.textContent = saved ? 'This update stores real temperatures. Tap “Download for trip” again.' : 'Not ready for offline. Tap “Download for trip” while you have internet.';
-    status.className = 'warn';
-    return;
-  }
-  if (!(await appSaved(8000))) {
-    status.textContent = '⚠ NOT ready for offline: the app itself is not saved. Close it, reopen it with internet and download again.';
-    status.className = 'warn';
-    return;
-  }
-  const age = Math.floor((Date.now() - trip.downloadedAt) / DAY_MS);
-  const dataAge = Math.floor((Date.now() - Date.parse(`${trip.days[0].date}T09:00:00Z`)) / DAY_MS);
-  if (age > 2 || dataAge > 4) {
-    status.textContent = `⚠ Old data: newest is ${dateLabel(trip.days[0].date)}, downloaded ${age} day(s) ago. Download again.`;
-    status.className = 'warn';
-  } else status.textContent = `✓ Ready for offline: data from ${dateLabel(trip.days[0].date)} (${mb(trip.bytes)} saved)`;
+  const app = progress ? true : await appSaved(8000);
+  const downloadAge = trip ? (Date.now() - trip.downloadedAt) / DAY_MS : 0;
+  // Calendar days between the newest data and today, on the iPad's own clock.
+  const dataAge = trip ? (Date.parse(new Date().toLocaleDateString('en-CA')) - Date.parse(trip.days[0].date)) / DAY_MS : 0;
+  const old = dataAge > 2 || downloadAge > 2;
+  const [text, warn] = progress ? ['Downloading…', false]
+    : failure ? ['Download failed', true]
+    : !trip ? ['Not downloaded', true]
+    : !app ? ['Not offline', true]
+    : old ? ['Old data', true]
+    : ['Offline ready', false];
+  const chip = $('chip');
+  chip.textContent = `${warn ? '⚠' : progress ? '↓' : '✓'} ${text}`;
+  chip.classList.toggle('warn', warn as boolean);
+
+  const lines = progress ? [progress]
+    : [
+        ...(failure ? [`Download failed: ${failure}.${trip ? ' Your previous download is still here.' : ''}`] : []),
+        ...(trip
+          ? [
+              `Temperatures: ${dayName(trip.days[trip.days.length - 1].date)} to ${dayName(trip.days[0].date)}`,
+              `Downloaded ${new Date(trip.downloadedAt).toLocaleString('en-NZ', { weekday: 'short', hour: 'numeric', minute: '2-digit' })} · ${mb(trip.bytes)}`,
+              ...(old ? ['This is old. Download again while you have internet.'] : []),
+            ]
+          : [saved ? 'The app has been updated. Tap Download while you have internet.' : 'Tap Download while you have internet.']),
+        ...(app ? [] : ['The app itself is not saved yet. Close it, reopen with internet and download again.']),
+      ];
+  $('details').replaceChildren(...lines.map((t) => Object.assign(document.createElement('div'), { textContent: t })));
+}
+
+function showDayButtons() {
+  // Oldest on the left, newest on the right.
+  const buttons = (trip?.days ?? []).map((d, i) => {
+    const b = document.createElement('button');
+    b.textContent = dayName(d.date, i === 0);
+    b.dataset.day = String(i);
+    b.onclick = () => ((day = i), showDay());
+    return b;
+  });
+  $('days').replaceChildren(...buttons.reverse());
 }
 
 async function download() {
   const button = $<HTMLButtonElement>('download');
-  const status = $('status');
   button.disabled = true;
-  status.className = '';
+  failure = '';
   let bytes = 0;
-  const say = (step: string) => (status.textContent = `Downloading ${step} · ${mb(bytes)}`);
+  const say = (step: string) => {
+    progress = `Downloading ${step} · ${mb(bytes)}`;
+    void showStatus();
+  };
+  openPanel('details');
   try {
     await navigator.storage?.persist?.();
     say('app files');
@@ -195,10 +243,10 @@ async function download() {
     for (let back = 0; back < DAYS; back++) {
       const time = new Date(newest - back * DAY_MS).toISOString().replace('.000Z', 'Z');
       const date = time.slice(0, 10);
-      say(`temperature for ${dateLabel(date)} (${back + 1} of ${DAYS})`);
+      say(`temperature for ${dayName(date)} (${back + 1} of ${DAYS})`);
       const grid = await fetchGrid(time);
       bytes += grid.values.byteLength;
-      say(`break lines for ${dateLabel(date)}`);
+      say(`break lines for ${dayName(date)}`);
       days.push({ date, grid, breaks: detectBreaks(grid), breaksVersion: BREAKS_VERSION });
     }
 
@@ -208,84 +256,133 @@ async function download() {
     day = 0;
     // The first time, reload so the map reads the saved copy instead of the web.
     if (!savedBase) return location.reload();
-    void showStatus();
+    showDayButtons();
     showDay();
   } catch (e) {
-    status.textContent = `Download failed (${e instanceof Error ? e.message : e}). ${trip ? 'Your previous download is still here.' : 'Try again.'}`;
-    status.className = 'warn';
+    failure = e instanceof Error ? e.message : String(e);
   } finally {
+    progress = '';
     button.disabled = false;
+    void showStatus();
   }
 }
 
-/** Temperature under a point on the day being shown. */
-function temperatureAt([lon, lat]: [number, number]) {
-  const current = trip?.days[day];
-  const t = current && valueAt(current.grid, lon, lat);
-  return current && t !== undefined ? `${t.toFixed(2)} °C on ${dateLabel(current.date)}` : undefined;
+// ---- Panels, layers and settings ----
+const PANELS = ['layers', 'settings', 'details'] as const;
+function openPanel(name: (typeof PANELS)[number] | undefined) {
+  for (const id of PANELS) $(id).classList.toggle('open', id === name);
+  $('layers-button').classList.toggle('on', name === 'layers');
+  $('settings-button').classList.toggle('on', name === 'settings');
+  // A tap readout would sit half under the panel.
+  if (name) $('readout').hidden = $('cross').hidden = true;
 }
+const togglePanel = (name: (typeof PANELS)[number]) => openPanel($(name).classList.contains('open') ? undefined : name);
 
-function wireNight() {
-  const button = $('night');
-  const set = (on: boolean) => {
-    document.documentElement.classList.toggle('night', on);
-    button.classList.toggle('on', on);
-    localStorage.setItem('night', on ? '1' : '');
-  };
-  set(localStorage.getItem('night') === '1');
-  button.addEventListener('click', () => set(!document.documentElement.classList.contains('night')));
-}
-
-const applySstOpacity = () =>
-  sstLayer.setOpacity($<HTMLInputElement>('sst-on').checked ? Number($<HTMLInputElement>('sst-opacity').value) : 0);
-
-function wireControls() {
-  wireNight();
-  const toggle = (box: string, ids: string[]) =>
-    $<HTMLInputElement>(box).addEventListener('change', (e) => {
-      const visibility = (e.target as HTMLInputElement).checked ? 'visible' : 'none';
-      for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visibility);
-    });
-  $<HTMLInputElement>('sst-on').addEventListener('change', applySstOpacity);
-  toggle('breaks-on', ['breaks', 'breaks-casing', 'break-labels']);
-  toggle('seamarks-on', ['seamarks', 'seamark-names']);
-  const opacity = (slider: string, apply: (v: number) => void) =>
-    $<HTMLInputElement>(slider).addEventListener('input', (e) => apply(Number((e.target as HTMLInputElement).value)));
-  opacity('sst-opacity', applySstOpacity);
-  opacity('breaks-opacity', (v) => {
-    map.setPaintProperty('breaks', 'line-opacity', v);
-    map.setPaintProperty('breaks-casing', 'line-opacity', 0.7 * v);
-    map.setPaintProperty('break-labels', 'text-opacity', v);
-    map.setPaintProperty('break-labels', 'icon-opacity', v);
+/** A control whose value is kept between visits. */
+function remembered(id: string, apply: () => void) {
+  const control = input(id);
+  const key = `setting-${id}`;
+  const stored = localStorage.getItem(key);
+  if (stored !== null) {
+    if (control.type === 'checkbox') control.checked = stored === 'true';
+    else control.value = stored;
+  }
+  control.addEventListener(control.type === 'range' ? 'input' : 'change', () => {
+    localStorage.setItem(key, control.type === 'checkbox' ? String(control.checked) : control.value);
+    apply();
   });
-  const remembered = (id: string, apply: () => void) => {
-    const input = $<HTMLInputElement | HTMLSelectElement>(id);
-    input.value = localStorage.getItem(`setting-${id}`) ?? input.value;
-    input.addEventListener('change', () => {
-      localStorage.setItem(`setting-${id}`, input.value);
-      apply();
-    });
-  };
-  remembered('strength', filterBreaks);
-  remembered('levels', () => {
-    const current = trip?.days[day];
-    if (current) drawIsotherms(current.grid);
-  });
-  $('layers-button').addEventListener('click', () => ($('layers').hidden = !$('layers').hidden));
-  $('download').addEventListener('click', () => void download());
+  return apply;
 }
 
-wireControls();
+/** Each layer: its map layers and the paint settings its opacity slider drives. */
+type Paint = Parameters<maplibregl.Map["setPaintProperty"]>[1];
+const LAYERS: Record<string, [layer: string, property: Paint, full: number][]> = {
+  breaks: [['breaks', 'line-opacity', 1], ['breaks-casing', 'line-opacity', 0.7], ['break-labels', 'text-opacity', 1], ['break-labels', 'icon-opacity', 1]],
+  iso: [['isotherms', 'line-opacity', 0.75], ['isotherm-names', 'text-opacity', 1]],
+  seamarks: [['seamarks', 'circle-opacity', 1], ['seamarks', 'circle-stroke-opacity', 1], ['seamark-names', 'text-opacity', 1]],
+  track: [['track', 'line-opacity', 1]],
+};
+
+function wireLayers() {
+  const apply: (() => void)[] = [];
+  const sst = () => sstLayer.setOpacity(input('sst-on').checked ? Number(input('sst-opacity').value) : 0);
+  apply.push(remembered('sst-on', sst), remembered('sst-opacity', sst));
+  for (const [name, targets] of Object.entries(LAYERS)) {
+    const update = () => {
+      for (const [layer, property, full] of targets) {
+        if (!map.getLayer(layer)) continue;
+        map.setLayoutProperty(layer, 'visibility', input(`${name}-on`).checked ? 'visible' : 'none');
+        map.setPaintProperty(layer, property, full * Number(input(`${name}-opacity`).value));
+      }
+    };
+    apply.push(remembered(`${name}-on`, update), remembered(`${name}-opacity`, update));
+  }
+  remembered('strength', drawBreaks);
+  remembered('levels', drawIsotherms);
+  return () => apply.forEach((f) => f());
+}
+
+function wireSettings() {
+  const awake = input('awake');
+  const keep = wakeLock((on, problem) => {
+    awake.checked = on;
+    $('awake-note').textContent = problem ?? '';
+  });
+  awake.addEventListener('change', () => keep(awake.checked));
+
+  const night = input('night');
+  const setNight = () => {
+    document.documentElement.classList.toggle('night', night.checked);
+    localStorage.setItem('night', night.checked ? '1' : '');
+  };
+  night.checked = localStorage.getItem('night') === '1';
+  night.addEventListener('change', setNight);
+  setNight();
+}
+
+const applyLayers = wireLayers();
+wireSettings();
+for (const id of ['waypoint', 'measure']) $(id).addEventListener('click', () => openPanel(undefined));
+$('layers-button').addEventListener('click', () => togglePanel('layers'));
+$('settings-button').addEventListener('click', () => togglePanel('settings'));
+$('chip').addEventListener('click', () => togglePanel('details'));
+$('download').addEventListener('click', () => void download());
+$('zoom-in').addEventListener('click', () => map.zoomIn());
+$('zoom-out').addEventListener('click', () => map.zoomOut());
+$('position').addEventListener('click', () => {
+  positionFormat = positionFormat === 'dm' ? 'decimal' : 'dm';
+  localStorage.setItem('position-format', positionFormat);
+  updateBar();
+});
+$('ramp').style.background = `linear-gradient(0deg, ${PALETTE.join(',')})`;
+showDayButtons();
+updateBar();
 void showStatus();
+
 map.on('load', async () => {
   // Above the sea colour, below the land.
   map.addLayer(sstLayer, map.getStyle().layers[1].id);
+  applyLayers();
   map.on('moveend', () => {
     stretch();
     labelBreaks();
   });
+  // Touching the chart closes any open panel.
+  map.on('click', () => openPanel(undefined));
   await ensureBreaks();
   showDay();
-  void startGps(map);
-  void startMarks(map, temperatureAt);
+  void startMarks(map, read);
+  const boat = await startGps(map, (problem) => {
+    gpsProblem = problem;
+    updateBar();
+  });
+  $('centre').addEventListener('click', () => {
+    if (!boat.centre()) updateBar();
+  });
+  const orient = $('orient');
+  orient.addEventListener('click', () => {
+    const courseUp = boat.toggleCourseUp();
+    orient.textContent = courseUp ? 'C-UP' : 'N-UP';
+    orient.classList.toggle('on', courseUp);
+  });
 });

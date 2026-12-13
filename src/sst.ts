@@ -25,6 +25,18 @@ export function valueAt(grid: Grid, lon: number, lat: number): number | undefine
   return v === NODATA ? undefined : v / 1000;
 }
 
+/** How fast the temperature changes around a point, in °C per km, over a 2 km stencil either way. */
+export function gradientAt(grid: Grid, lon: number, lat: number): number | undefined {
+  const [dx, dy] = cellKm(grid, Math.round((grid.north - lat) / grid.step));
+  const reach = 2 * grid.step;
+  const e = valueAt(grid, lon + reach, lat);
+  const w = valueAt(grid, lon - reach, lat);
+  const n = valueAt(grid, lon, lat + reach);
+  const s = valueAt(grid, lon, lat - reach);
+  if (e === undefined || w === undefined || n === undefined || s === undefined) return undefined;
+  return Math.hypot((e - w) / (4 * dx), (n - s) / (4 * dy));
+}
+
 /** Longitude and latitude of a position in grid pixels, where pixel centres are at +0.5. */
 export const toLonLat = (grid: Grid, x: number, y: number): [number, number] => [
   grid.west + (x - 0.5) * grid.step,
