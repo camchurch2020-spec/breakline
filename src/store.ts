@@ -28,4 +28,6 @@ async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRe
 }
 
 export const get = <T>(key: string) => run<T | undefined>('readonly', (s) => s.get(key));
+export const keys = async (prefix: string) =>
+  (await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys())).map(String).filter((k) => k.startsWith(prefix));
 export const put = (key: string, value: unknown) => run<void>('readwrite', (s) => s.put(value, key));

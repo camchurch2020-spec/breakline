@@ -16,6 +16,12 @@ App: https://camchurch2020-spec.github.io/breakline/
 
 Tap **Centre on me** once to allow the compass, and **Keep screen on** while fishing. A locked screen stops the GPS and the track.
 
+## On the water
+- **Tap** the chart: temperature, distance and true bearing from you.
+- **Press and hold**: drop a waypoint. Tap it to rename or delete it.
+- **Layers → Night mode** dims the screen.
+- **Layers → Export GPX → Save GPX file** shares your waypoints and tracks, for Files, AirDrop or your chartplotter.
+
 ## Test it offline
 Flight mode on → close the app completely (swipe it away) → reopen from the home screen. The map, three days of temperature and the breaks should all be there.
 

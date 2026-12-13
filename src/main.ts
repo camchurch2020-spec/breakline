@@ -5,7 +5,8 @@ import { BASEMAP_URL, BASEMAP_VERSION, DAYS, SST_COLORMAP } from './config';
 import { findBreaks, isotherm, smooth, type Line } from './fronts';
 import { createMap } from './map';
 import { startGps } from './gps';
-import { fetchDay, kmPerPixel, makeDecoder, parseColormap, xToLon, yToLat, type Grid } from './sst';
+import { startMarks } from './marks';
+import { fetchDay, kmPerPixel, latToY, lonToX, makeDecoder, parseColormap, xToLon, yToLat, type Grid } from './sst';
 import { get, put, type Trip } from './store';
 
 registerSW({ immediate: true });
@@ -72,7 +73,18 @@ function paintSst(grid: Grid) {
   const e = xToLon(grid.x0 + grid.width);
   const n = yToLat(grid.y0);
   const s = yToLat(grid.y0 + grid.height);
-  (map.getSource('sst') as maplibregl.ImageSource).updateImage({ url: canvas.toDataURL(), coordinates: [[w, n], [e, n], [e, s], [w, s]] });
+  const image = { url: canvas.toDataURL(), coordinates: [[w, n], [e, n], [e, s], [w, s]] as maplibregl.Coordinates };
+  const source = map.getSource('sst') as maplibregl.ImageSource | undefined;
+  if (source) return void source.updateImage(image);
+  // Added only once there is a picture, just above the sea colour and below the land.
+  map.addSource('sst', { type: 'image', ...image });
+  map.addLayer(
+    {
+      id: 'sst', type: 'raster', source: 'sst',
+      paint: { 'raster-fade-duration': 0, 'raster-opacity': Number($<HTMLInputElement>('sst-opacity').value) },
+    },
+    map.getStyle().layers[1].id,
+  );
 }
 
 const toGeo = (grid: Grid, lines: Line[]): GeoJSON.Feature => ({
@@ -213,18 +225,42 @@ async function download() {
   }
 }
 
+/** Temperature under a point on the day being shown. */
+function temperatureAt([lon, lat]: [number, number]) {
+  const current = trip?.days[day];
+  if (!current) return undefined;
+  const { grid } = current;
+  const col = Math.floor(lonToX(lon) - grid.x0);
+  const row = Math.floor(latToY(lat) - grid.y0);
+  if (col < 0 || col >= grid.width || row < 0 || row >= grid.height) return undefined;
+  const t = grid.temps[row * grid.width + col];
+  return Number.isNaN(t) ? undefined : `${t.toFixed(1)} °C on ${dateLabel(current.date)}`;
+}
+
+function wireNight() {
+  const button = $('night');
+  const set = (on: boolean) => {
+    document.documentElement.classList.toggle('night', on);
+    button.classList.toggle('on', on);
+    localStorage.setItem('night', on ? '1' : '');
+  };
+  set(localStorage.getItem('night') === '1');
+  button.addEventListener('click', () => set(!document.documentElement.classList.contains('night')));
+}
+
 function wireControls() {
+  wireNight();
   const toggle = (box: string, ids: string[]) =>
     $<HTMLInputElement>(box).addEventListener('change', (e) => {
       const visibility = (e.target as HTMLInputElement).checked ? 'visible' : 'none';
-      for (const id of ids) map.setLayoutProperty(id, 'visibility', visibility);
+      for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visibility);
     });
   toggle('sst-on', ['sst']);
   toggle('breaks-on', ['breaks', 'breaks-casing']);
   toggle('seamarks-on', ['seamarks', 'seamark-names']);
   const opacity = (slider: string, apply: (v: number) => void) =>
     $<HTMLInputElement>(slider).addEventListener('input', (e) => apply(Number((e.target as HTMLInputElement).value)));
-  opacity('sst-opacity', (v) => map.setPaintProperty('sst', 'raster-opacity', v));
+  opacity('sst-opacity', (v) => map.getLayer('sst') && map.setPaintProperty('sst', 'raster-opacity', v));
   opacity('breaks-opacity', (v) => {
     map.setPaintProperty('breaks', 'line-opacity', v);
     map.setPaintProperty('breaks-casing', 'line-opacity', v);
@@ -250,4 +286,5 @@ void showStatus();
 map.on('load', () => {
   showDay();
   void startGps(map);
+  void startMarks(map, temperatureAt);
 });

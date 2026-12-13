@@ -1,16 +1,15 @@
 // Live position, heading, screen wake lock and the day's track.
 import * as maplibregl from 'maplibre-gl';
+import { degMin } from './geo';
 import { get, put, type TrackPoint } from './store';
 
 const $ = (id: string) => document.getElementById(id)!;
 const metres = (a: [number, number, ...number[]], b: [number, number, ...number[]]) =>
   Math.hypot((b[1] - a[1]) * 111_195, (b[0] - a[0]) * 111_195 * Math.cos((a[1] * Math.PI) / 180));
-const degMin = (v: number, pos: string, neg: string) => {
-  const abs = Math.abs(v);
-  const deg = Math.floor(abs);
-  return `${deg}° ${((abs - deg) * 60).toFixed(3)}′ ${v >= 0 ? pos : neg}`;
-};
 const trackKey = () => `track:${new Date().toLocaleDateString('en-CA')}`;
+
+let here: [number, number] | undefined;
+export const boatPosition = () => here;
 
 export async function startGps(map: maplibregl.Map) {
   const el = document.createElement('div');
@@ -19,7 +18,6 @@ export async function startGps(map: maplibregl.Map) {
   const marker = new maplibregl.Marker({ element: el, rotationAlignment: 'map' });
   let key = trackKey();
   let track: TrackPoint[] = (await get<TrackPoint[]>(key)) ?? [];
-  let here: [number, number] | undefined;
   let compass: number | undefined;
   let course: number | undefined;
   let shown = false;

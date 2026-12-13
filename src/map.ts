@@ -48,15 +48,14 @@ function style(key: string): maplibregl.StyleSpecification {
         url: `pmtiles://${key}`,
         attribution: '© OpenStreetMap, Protomaps · SST: NASA JPL MUR via GIBS',
       },
-      sst: { type: 'image', url: asset('icon.png'), coordinates: [[171.5, -33], [179, -33], [179, -39], [171.5, -39]] },
       breaks: geo(),
       isotherms: geo(),
       seamarks: geo(asset('seamarks.geojson')),
       track: geo(),
+      waypoints: geo(),
     },
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': '#0d2230' } },
-      { id: 'sst', type: 'raster', source: 'sst', layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0 } },
       ...base.slice(0, firstLabel),
       { id: 'isotherms', type: 'line', source: 'isotherms', paint: { 'line-color': '#ffffff', 'line-width': 1.5, 'line-dasharray': [3, 2] } },
       {
@@ -94,6 +93,15 @@ function style(key: string): maplibregl.StyleSpecification {
         paint: { 'text-color': '#cfe3ea', 'text-halo-color': '#000000', 'text-halo-width': 1 },
       },
       { id: 'track', type: 'line', source: 'track', paint: { 'line-color': '#ff9f1c', 'line-width': 2.5 } },
+      {
+        id: 'waypoints', type: 'circle', source: 'waypoints',
+        paint: { 'circle-radius': 9, 'circle-color': '#ff3df0', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
+      },
+      {
+        id: 'waypoint-names', type: 'symbol', source: 'waypoints',
+        layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-size': 14, 'text-offset': [0, 1], 'text-anchor': 'top', 'text-allow-overlap': true },
+        paint: { 'text-color': '#ffffff', 'text-halo-color': '#000000', 'text-halo-width': 1.5 },
+      },
     ],
   };
 }

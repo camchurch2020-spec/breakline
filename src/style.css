@@ -28,3 +28,15 @@ button:disabled { opacity: 0.5; }
 .boat { width: 44px; height: 44px; }
 .boat svg { width: 100%; height: 100%; fill: #ff9f1c; stroke: #000; stroke-width: 1; }
 .boat.no-heading path { display: none; }
+.maplibregl-popup { z-index: 3; }
+.maplibregl-popup .maplibregl-popup-content { background: #0b1418; border: 1px solid #35515c; border-radius: 12px; padding: 12px 40px 12px 12px; display: block; font: 17px -apple-system, system-ui, sans-serif; }
+.maplibregl-popup .maplibregl-popup-content div div { margin-top: 4px; }
+.maplibregl-popup .maplibregl-popup-content input { font: inherit; color: inherit; background: #17262d; border: 1px solid #35515c; border-radius: 10px; min-height: 48px; padding: 0 12px; width: 100%; -webkit-user-select: text; user-select: text; }
+.maplibregl-popup .maplibregl-popup-content button { margin: 8px 0; width: 100%; }
+.maplibregl-popup .maplibregl-popup-close-button { font-size: 28px; width: 40px; height: 40px; color: #e6f1f4; }
+.maplibregl-popup .maplibregl-popup-tip { display: none; }
+/* Night: dim the chart but keep the temperature colours readable; turn the controls red. */
+.night #map { filter: brightness(0.55); }
+.night .panel { filter: grayscale(1) sepia(1) saturate(6) hue-rotate(-50deg) brightness(0.6); }
+.night #legend { filter: brightness(0.55); }
+.night .maplibregl-popup { filter: brightness(1.4); }
