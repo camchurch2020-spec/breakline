@@ -12,7 +12,8 @@ import { bearingLabel, formatPosition, nearestOnLines, type LonLat, type Positio
 import { createMap } from './map';
 import { createHelm } from './helm';
 import { currentBoat, startGps, wakeLock } from './gps';
-import { startMarks, type Reading } from './marks';
+import { hourName, startMarks, type Reading } from './marks';
+import { fetchSatellite, readingTime } from './satellite';
 import { fetchGrid, latestTime } from './noaa';
 import { gradientAt, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
 import { NIGHT_PALETTE, PALETTE, SstLayer } from './sstLayer';
@@ -36,18 +37,39 @@ let day = 0;
 const savedBase = await get<{ version: string; data: ArrayBuffer }>('basemap');
 const map = createMap(savedBase?.data);
 const sstLayer = new SstLayer();
+const satLayer = new SstLayer('satellite');
 type Day = NonNullable<typeof trip>['days'][number];
 const shownDay = (): Day | undefined => trip?.days[day];
 
 // ---- Temperature colours ----
+const satellite = () => (input('sat-on').checked ? trip?.satellite : undefined);
+
+/** The satellite picture takes the place of the daily colour. Break lines stay from the daily map. */
+function satLook() {
+  if (!map.getLayer('satellite')) return;
+  const shown = satellite();
+  satLayer.setOpacity(shown ? Number(input('sat-opacity').value) : 0);
+  sstLayer.setOpacity(!shown && input('sst-on').checked ? Number(input('sst-opacity').value) : 0);
+  const note = $('satnote');
+  note.hidden = !input('sat-on').checked;
+  if (!shown) note.textContent = 'No satellite picture yet. Tap Download.';
+  else {
+    const newest = shown.times[0];
+    const old = Date.now() - newest > DAY_MS;
+    note.textContent = `${old ? '⚠ Old satellite' : 'Satellite'} · newest ${hourName(newest)} · blank = cloud`;
+    satLayer.setData(shown.grid, toCelsius(shown.grid));
+  }
+}
+
 /** Stretch the colours to the water on screen. */
 function stretch() {
   const current = shownDay();
   if (!current) return;
   const b = map.getBounds();
-  const range = visibleRange(current.grid, { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
+  const range = visibleRange(satellite()?.grid ?? current.grid, { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
   if (!range) return;
   sstLayer.setRange(range);
+  satLayer.setRange(range);
   $('legend').hidden = false;
   $('hi').textContent = `${range[1].toFixed(1)}°`;
   $('mid').textContent = `${((range[0] + range[1]) / 2).toFixed(1)}°`;
@@ -146,7 +168,13 @@ function showDay() {
 
 function read([lon, lat]: LonLat): Reading {
   const grid = shownDay()?.grid;
-  return grid ? { temp: valueAt(grid, lon, lat), gradient: gradientAt(grid, lon, lat) } : {};
+  if (!grid) return {};
+  const sat = satellite();
+  return {
+    temp: valueAt(grid, lon, lat),
+    gradient: gradientAt(grid, lon, lat),
+    satellite: sat && { temp: valueAt(sat.grid, lon, lat), time: readingTime(sat, lon, lat) },
+  };
 }
 
 // ---- Bottom data bar ----
@@ -192,7 +220,7 @@ async function showStatus() {
   const dataAge = trip ? (Date.parse(new Date().toLocaleDateString('en-CA')) - Date.parse(trip.days[0].date)) / DAY_MS : 0;
   const old = dataAge > 2 || downloadAge > 2;
   const [text, warn] = progress ? ['Downloading…', false]
-    : failure ? ['Download failed', true]
+    : failure && !failure.startsWith('the satellite') ? ['Download failed', true]
     : !trip ? ['Not downloaded', true]
     : !app ? ['Not offline', true]
     : old ? ['Old data', true]
@@ -206,7 +234,9 @@ async function showStatus() {
 
   const lines = progress ? [progress]
     : [
-        ...(failure ? [`Download failed: ${failure}.${trip ? ' Your previous download is still here.' : ''}`] : []),
+        ...(!failure ? [] : failure.startsWith('the satellite')
+          ? [`Note: ${failure}.`]
+          : [`Download failed: ${failure}.${trip ? ' Your previous download is still here.' : ''}`]),
         ...(trip
           ? [
               `Temperatures: ${dayName(trip.days[trip.days.length - 1].date)} to ${dayName(trip.days[0].date)}`,
@@ -275,13 +305,24 @@ async function download() {
       days.push({ date, grid, breaks: detectBreaks(grid), breaksVersion: BREAKS_VERSION });
     }
 
-    const next: Trip = { format: 2, downloadedAt: Date.now(), bytes, days };
+    // Extra to the trip: if it fails, keep any earlier picture (it is labelled with its own time).
+    let sat = trip?.satellite;
+    try {
+      say('satellite picture');
+      sat = await fetchSatellite((done, of) => say(`satellite picture (${done} of ${of})`));
+    } catch {
+      failure = 'the satellite picture did not arrive; everything else did';
+    }
+    if (sat) bytes += sat.grid.values.byteLength + sat.from.byteLength;
+
+    const next: Trip = { format: 2, downloadedAt: Date.now(), bytes, days, satellite: sat };
     await put('trip', next); // replaces the old download only now that everything arrived
     trip = next;
     day = 0;
     // The first time, reload so the map reads the saved copy instead of the web.
     if (!savedBase) return location.reload();
     showDayButtons();
+    satLook();
     showDay();
   } catch (e) {
     failure = e instanceof Error ? e.message : String(e);
@@ -332,8 +373,11 @@ const LAYERS: Record<string, [layer: string, property: Paint, full: number][]> =
 
 function wireLayers() {
   const apply: (() => void)[] = [];
-  const sst = () => sstLayer.setOpacity(input('sst-on').checked ? Number(input('sst-opacity').value) : 0);
-  apply.push(remembered('sst-on', sst), remembered('sst-opacity', sst));
+  const colour = () => {
+    satLook();
+    stretch();
+  };
+  for (const id of ['sst-on', 'sst-opacity', 'sat-on', 'sat-opacity']) apply.push(remembered(id, colour));
   for (const [name, targets] of Object.entries(LAYERS)) {
     const update = () => {
       for (const [layer, property, full] of targets) {
@@ -369,6 +413,7 @@ function setNight(night: boolean) {
   document.documentElement.classList.toggle('night', night);
   localStorage.setItem('night', night ? '1' : '');
   sstLayer.setPalette(night ? NIGHT_PALETTE : PALETTE);
+  satLayer.setPalette(night ? NIGHT_PALETTE : PALETTE);
   contourLook();
 }
 
@@ -395,7 +440,9 @@ void showStatus();
 
 map.on('load', async () => {
   // Above the sea colour, below the land.
-  map.addLayer(sstLayer, map.getStyle().layers[1].id);
+  const belowLand = map.getStyle().layers[1].id;
+  map.addLayer(sstLayer, belowLand);
+  map.addLayer(satLayer, belowLand);
   applyLayers();
   contourLook();
   map.on('moveend', () => {

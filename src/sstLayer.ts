@@ -49,8 +49,8 @@ const mercX = (lon: number) => (lon + 180) / 360;
 const mercY = (lat: number) => (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2;
 
 export class SstLayer implements maplibregl.CustomLayerInterface {
-  readonly id = 'sst';
   readonly type = 'custom';
+  constructor(readonly id = 'sst') {}
   private map?: maplibregl.Map;
   private gl?: WebGL2RenderingContext;
   private program?: WebGLProgram;

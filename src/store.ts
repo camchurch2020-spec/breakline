@@ -1,5 +1,6 @@
 // Everything saved on the iPad, in IndexedDB.
 import type { BreakCollection } from './breaks';
+import type { Satellite } from './satellite';
 import type { Grid } from './sst';
 
 export interface Trip {
@@ -9,6 +10,8 @@ export interface Trip {
   bytes: number;
   /** Newest first. */
   days: { date: string; grid: Grid; breaks?: BreakCollection; breaksVersion?: number }[];
+  /** Missing if the satellite download failed, or in downloads saved before it was added. */
+  satellite?: Satellite;
 }
 export type TrackPoint = [lon: number, lat: number, time: number];
 

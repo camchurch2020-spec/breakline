@@ -6,7 +6,7 @@
 import { DATA, ERDDAP } from './config';
 import { NODATA, type Grid } from './sst';
 
-function sandboxed<T>(url: string, reduce: string): Promise<T> {
+export function sandboxed<T>(url: string, reduce: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const frame = document.createElement('iframe');
     frame.setAttribute('sandbox', 'allow-scripts');

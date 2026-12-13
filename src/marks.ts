@@ -17,7 +17,12 @@ export interface Reading {
   temp?: number;
   /** °C per km around the point. */
   gradient?: number;
+  /** Set while the satellite layer is showing. No temperature means cloud. */
+  satellite?: { temp?: number; time?: number };
 }
+
+export const hourName = (time: number) => new Date(time).toLocaleString('en-NZ', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+const degrees = (t: number) => `${t.toFixed(1)} °C`;
 
 const range = (from: LonLat | undefined, to: LonLat) =>
   from ? `${distanceNm(from, to).toFixed(1)} nm ${bearingLabel(bearing(from, to))}` : 'no GPS yet';
@@ -206,8 +211,14 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
     const w = mark && waypoints.find((o) => o.id === mark.properties.id);
     if (w) return showWaypoint(w);
 
-    const { temp, gradient } = read(at);
-    const content = [el('div', temp === undefined ? 'No temperature here' : `${temp.toFixed(1)} °C`, 'big')];
+    const { temp, gradient, satellite } = read(at);
+    const content = satellite
+      ? [
+          el('div', satellite.temp === undefined ? 'Cloud here' : degrees(satellite.temp), 'big'),
+          el('div', satellite.time === undefined ? 'No satellite reading' : `Satellite, ${hourName(satellite.time)}`, 'sub'),
+          el('div', temp === undefined ? 'No daily map value' : `Daily map ${degrees(temp)}`, 'sub'),
+        ]
+      : [el('div', temp === undefined ? 'No temperature here' : degrees(temp), 'big')];
     const line = near(14, ['breaks'])[0];
     if (line) {
       const { jump, warm, cold } = line.properties;
