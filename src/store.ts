@@ -1,0 +1,31 @@
+// Everything saved on the iPad, in IndexedDB.
+import type { Grid } from './sst';
+
+export interface Trip {
+  downloadedAt: number;
+  bytes: number;
+  /** Newest first. */
+  days: { date: string; grid: Grid }[];
+}
+export type TrackPoint = [lon: number, lat: number, time: number];
+
+const open = () =>
+  new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open('breakline', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
+async function run<T>(mode: IDBTransactionMode, op: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+  const db = await open();
+  return new Promise<T>((resolve, reject) => {
+    const tx = db.transaction('kv', mode);
+    const req = op(tx.objectStore('kv'));
+    tx.oncomplete = () => (db.close(), resolve(req.result as T));
+    tx.onerror = tx.onabort = () => (db.close(), reject(tx.error));
+  });
+}
+
+export const get = <T>(key: string) => run<T | undefined>('readonly', (s) => s.get(key));
+export const put = (key: string, value: unknown) => run<void>('readwrite', (s) => s.put(value, key));
