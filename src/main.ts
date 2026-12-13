@@ -110,7 +110,17 @@ function showDay() {
   drawIsotherms(current.grid);
 }
 
-function showStatus() {
+/** True once the app itself is saved for offline. Without that, saved data is no use. */
+async function appSaved(waitMs: number) {
+  if (!import.meta.env.PROD) return true;
+  if (!('serviceWorker' in navigator)) return false;
+  return Promise.race([
+    navigator.serviceWorker.ready.then(() => true),
+    new Promise<boolean>((r) => setTimeout(() => r(false), waitMs)),
+  ]);
+}
+
+async function showStatus() {
   const status = $('status');
   status.className = '';
   $('days').replaceChildren(
@@ -123,6 +133,11 @@ function showStatus() {
   );
   if (!trip) {
     status.textContent = 'Not ready for offline. Tap “Download for trip” while you have internet.';
+    status.className = 'warn';
+    return;
+  }
+  if (!(await appSaved(8000))) {
+    status.textContent = '⚠ NOT ready for offline: the app itself is not saved. Close it, reopen it with internet and download again.';
     status.className = 'warn';
     return;
   }
@@ -144,7 +159,7 @@ async function download() {
   try {
     await navigator.storage?.persist?.();
     say('app files');
-    if ('serviceWorker' in navigator && import.meta.env.PROD) await navigator.serviceWorker.ready;
+    if (!(await appSaved(30_000))) throw new Error('the app could not be saved for offline; close it, reopen and try again');
 
     let base = await get<{ version: string; data: ArrayBuffer }>('basemap');
     if (base?.version !== BASEMAP_VERSION) {
@@ -188,7 +203,7 @@ async function download() {
     // The first time, reload so the map reads the saved copy instead of the web.
     if (!savedBase) return location.reload();
     stretch();
-    showStatus();
+    void showStatus();
     showDay();
   } catch (e) {
     status.textContent = `Download failed (${e instanceof Error ? e.message : e}). ${trip ? 'Your previous download is still here.' : 'Try again.'}`;
@@ -231,7 +246,7 @@ function wireControls() {
 
 wireControls();
 stretch();
-showStatus();
+void showStatus();
 map.on('load', () => {
   showDay();
   void startGps(map);
