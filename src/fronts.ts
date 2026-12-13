@@ -51,7 +51,7 @@ export function findBreaks(
   temps: Float32Array,
   w: number,
   h: number,
-  kmPerPx: (row: number) => number,
+  cell: (row: number) => [dxKm: number, dyKm: number],
   opt: BreakOptions,
 ): Line[] {
   const t = smooth(temps, w, h, opt.sigma);
@@ -59,7 +59,7 @@ export function findBreaks(
   const gy = new Float32Array(t.length);
   const mag = new Float32Array(t.length);
   for (let y = 1; y < h - 1; y++) {
-    const scale = 8 * kmPerPx(y);
+    const [dx, dy] = cell(y);
     for (let x = 1; x < w - 1; x++) {
       const i = y * w + x;
       const a = t[i - w - 1], b = t[i - w], c = t[i - w + 1];
@@ -67,8 +67,8 @@ export function findBreaks(
       const g = t[i + w - 1], k = t[i + w], l = t[i + w + 1];
       // Any land neighbour means no gradient, so coastlines never look like breaks.
       if (Number.isNaN(a + b + c + d + t[i] + f + g + k + l)) continue;
-      gx[i] = (c + 2 * f + l - a - 2 * d - g) / scale;
-      gy[i] = (g + 2 * k + l - a - 2 * b - c) / scale;
+      gx[i] = (c + 2 * f + l - a - 2 * d - g) / (8 * dx);
+      gy[i] = (g + 2 * k + l - a - 2 * b - c) / (8 * dy);
       mag[i] = Math.hypot(gx[i], gy[i]);
     }
   }
@@ -110,7 +110,7 @@ export function findBreaks(
           group.push(i + o);
         }
     }
-    const lengthKm = group.length * kmPerPx((start / w) | 0);
+    const lengthKm = group.length * cell((start / w) | 0)[1];
     if (peak < opt.strong || lengthKm < opt.minLengthKm) continue;
     const members = new Set(group);
     for (const i of group)

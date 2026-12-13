@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { findBreaks, isotherm, smooth } from '../src/fronts';
-import { kmPerPixel, latToY, lonToX, makeDecoder, parseColormap, xToLon, yToLat } from '../src/sst';
+import { cellKm, NODATA, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from '../src/sst';
 
 const W = 60;
 const H = 60;
 const grid = (f: (x: number, y: number) => number) =>
   Float32Array.from({ length: W * H }, (_, i) => f(i % W, Math.floor(i / W)));
 const opt = { strong: 0.3, weak: 0.1, minLengthKm: 5, sigma: 1.2 };
-const km = () => 1;
+const km = (): [number, number] => [1, 1];
 
 describe('breaks', () => {
   it('finds a known front within one pixel', () => {
@@ -27,8 +27,8 @@ describe('breaks', () => {
     const ramp = grid((x) => 18 + 0.2 * x); // 0.2 °C per pixel
     const peaked = grid((x) => 18 + 3 * Math.tanh((x - 30) / 10)); // 0.3 °C per pixel at most
     expect(findBreaks(ramp, W, H, km, opt)).toEqual([]);
-    expect(findBreaks(peaked, W, H, () => 0.5, opt).length).toBeGreaterThan(0); // 0.6 °C/km
-    expect(findBreaks(peaked, W, H, () => 2, opt)).toEqual([]); // 0.15 °C/km
+    expect(findBreaks(peaked, W, H, () => [0.5, 0.5], opt).length).toBeGreaterThan(0); // 0.6 °C/km
+    expect(findBreaks(peaked, W, H, () => [2, 2], opt)).toEqual([]); // 0.15 °C/km
   });
 });
 
@@ -45,24 +45,31 @@ describe('isotherms and smoothing', () => {
   });
 });
 
-describe('units and colours', () => {
-  it('converts between degrees and pixels', () => {
-    expect(xToLon(lonToX(174.7))).toBeCloseTo(174.7, 8);
-    expect(yToLat(latToY(-36.8))).toBeCloseTo(-36.8, 8);
+describe('the stored grid', () => {
+  // 3 x 2 points from 175°E, 36°S; the last one is land.
+  const g: Grid = { width: 3, height: 2, west: 175, north: -36, step: 0.01, values: Int16Array.from([18000, 18500, 19000, 19500, 19828, NODATA]) };
+  it('reads back the exact value at the nearest point', () => {
+    expect(valueAt(g, 175.01, -36.01)).toBe(19.828);
+    expect(valueAt(g, 175.0149, -36)).toBe(18.5);
+    expect(valueAt(g, 175.02, -36.01)).toBeUndefined();
+    expect(valueAt(g, 176, -36)).toBeUndefined();
   });
-  it('gives about 1 km pixels off Auckland', () => {
-    const g = { width: 1, height: 1, x0: 0, y0: latToY(-36), temps: new Float32Array(1) };
-    expect(kmPerPixel(g, 0)).toBeGreaterThan(0.95);
-    expect(kmPerPixel(g, 0)).toBeLessThan(1.02);
+  it('places pixel centres on the data points', () => {
+    expect(toLonLat(g, 1.5, 1.5)).toEqual([175.01, -36.01]);
   });
-  it('turns a table colour back into its temperature', () => {
-    const rows = Array.from({ length: 120 }, (_, n) => {
-      const lo = (n * 0.15).toFixed(2);
-      return `<ColorMapEntry rgb="${n},${2 * n},9" transparent="false" sourceValue="[${lo},x)" value="[${lo},${(n * 0.15 + 0.15).toFixed(2)})" ref="${n}"/>`;
-    });
-    const decode = makeDecoder(parseColormap(rows.join('\n')));
-    expect(decode(100, 200, 9, 255)).toBeCloseTo(15.075, 3);
-    expect(decode(100, 200, 9, 0)).toBeNaN();
-    expect(decode(255, 0, 255, 255)).toBeNaN();
+  it('has cells about 0.9 km wide and 1.1 km tall off Auckland', () => {
+    const [dx, dy] = cellKm(g, 0);
+    expect(dy).toBeCloseTo(1.112, 3);
+    expect(dx).toBeCloseTo(0.9, 2);
+  });
+  it('spreads colour under the coast without changing sea values', () => {
+    const filled = underCoast(toCelsius(g), 3, 2);
+    expect(filled[5]).toBeCloseTo((19.828 + 19) / 2, 3);
+    expect(filled[0]).toBe(18);
+  });
+  it('stretches the colours to what is on screen', () => {
+    expect(visibleRange(g, { west: 175, south: -36.01, east: 175.02, north: -36 })).toEqual([18, expect.closeTo(19.5, 3)]);
+    const [lo, hi] = visibleRange(g, { west: 175, south: -36, east: 175, north: -36 })!;
+    expect(hi - lo).toBeCloseTo(0.6, 5);
   });
 });

@@ -12,7 +12,7 @@ App: https://camchurch2020-spec.github.io/breakline/
 
 ## Before every trip (needs internet)
 1. Open Breakline from the home screen.
-2. Tap **Download for trip** and wait for **✓ Ready for offline**. The first time is about 30 MB (the map); after that only a few hundred KB.
+2. Tap **Download for trip** and wait for **✓ Ready for offline**. The first time is about 35 MB (map and temperatures); after that about 4 MB.
 
 Tap **Centre on me** once to allow the compass, and **Keep screen on** while fishing. A locked screen stops the GPS and the track.
 
@@ -26,7 +26,8 @@ Tap **Centre on me** once to allow the compass, and **Keep screen on** while fis
 Flight mode on → close the app completely (swipe it away) → reopen from the home screen. The map, three days of temperature and the breaks should all be there.
 
 ## What the data is
-- Temperature: NASA JPL MUR, daily, about 1 km, **about 2 days behind**. It fills cloud gaps, so it is smoothed.
+- Temperature: NASA JPL MUR values from NOAA ERDDAP, daily, 0.01° (about 1 km), **about 2 days behind**. It fills cloud gaps, so it is smoothed.
+- NOAA's server only allows a browser to read it by running a small script from NOAA. The app does that in a sealed frame with no access to your saved data.
 - Breaks: worked out in the app from that temperature. They are not NOAA's front product, and sharp or weak fronts can be softened or missed.
 - Map and seamarks: © OpenStreetMap contributors (ODbL), map tiles by Protomaps. Seamarks are not an official chart.
 

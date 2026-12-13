@@ -4,7 +4,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { PMTiles, Protocol, type Source } from 'pmtiles';
 import { layers, namedFlavor } from '@protomaps/basemaps';
-import { AREA, BASEMAP_URL } from './config';
+import { AREA, BASEMAP_URL, DATA } from './config';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -46,7 +46,7 @@ function style(key: string): maplibregl.StyleSpecification {
       base: {
         type: 'vector',
         url: `pmtiles://${key}`,
-        attribution: '© OpenStreetMap, Protomaps · SST: NASA JPL MUR via GIBS',
+        attribution: '© OpenStreetMap, Protomaps · SST: NASA JPL MUR via NOAA ERDDAP',
       },
       breaks: geo(),
       isotherms: geo(),
@@ -112,7 +112,8 @@ export function createMap(saved: ArrayBuffer | undefined) {
     container: 'map',
     style: style(key),
     bounds: [AREA.west, AREA.south, AREA.east, AREA.north],
-    maxBounds: [AREA.west - 2, AREA.south - 1.5, AREA.east + 2, AREA.north + 1.5],
+    // The view can never leave the downloaded data, so there are no empty edges.
+    maxBounds: [DATA.west, DATA.south, DATA.east, DATA.north],
     maxZoom: 13,
     dragRotate: false,
     pitchWithRotate: false,

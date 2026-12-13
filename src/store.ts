@@ -2,6 +2,8 @@
 import type { Grid } from './sst';
 
 export interface Trip {
+  /** 2 = real temperature values. Older downloads held colour pictures and must be replaced. */
+  format: 2;
   downloadedAt: number;
   bytes: number;
   /** Newest first. */

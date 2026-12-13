@@ -1,115 +1,86 @@
-// Turn NASA's coloured temperature tiles back into temperatures.
-import { AREA, SST_LAYER, SST_WMS, SST_ZOOM } from './config';
+// The temperature grid as downloaded: exact values on MUR's own 0.01° points. Pure functions.
 
-/** A temperature grid in Web Mercator pixels. NaN = land or no data. */
+export const NODATA = -32768;
+
 export interface Grid {
   width: number;
   height: number;
-  /** Pixel position of the left and top edges, counted from the world's top-left at SST_ZOOM. */
-  x0: number;
-  y0: number;
-  temps: Float32Array;
+  /** Position of the first value: the north-west corner point. */
+  west: number;
+  north: number;
+  step: number;
+  /** Thousandths of a degree Celsius, rows from north to south. NODATA = land. */
+  values: Int16Array;
 }
 
-const WORLD = 256 * 2 ** SST_ZOOM;
+export const toCelsius = (grid: Grid): Float32Array =>
+  Float32Array.from(grid.values, (v) => (v === NODATA ? NaN : v / 1000));
 
-export const lonToX = (lon: number) => ((lon + 180) / 360) * WORLD;
-export const latToY = (lat: number) => ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * WORLD;
-export const xToLon = (x: number) => (x / WORLD) * 360 - 180;
-export const yToLat = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / WORLD))) * 180) / Math.PI;
-/** Ground size of one pixel at a given row (square in Web Mercator). */
-export const kmPerPixel = (grid: Grid, row: number) =>
-  (40075.016686 * Math.cos((yToLat(grid.y0 + row + 0.5) * Math.PI) / 180)) / WORLD;
-
-export interface ColorEntry {
-  rgb: [number, number, number];
-  temp: number;
+/** The stored value at the nearest grid point, or undefined on land or outside the area. */
+export function valueAt(grid: Grid, lon: number, lat: number): number | undefined {
+  const col = Math.round((lon - grid.west) / grid.step);
+  const row = Math.round((grid.north - lat) / grid.step);
+  if (col < 0 || col >= grid.width || row < 0 || row >= grid.height) return undefined;
+  const v = grid.values[row * grid.width + col];
+  return v === NODATA ? undefined : v / 1000;
 }
 
-/** Read the GIBS colour table: each colour stands for a 0.15 °C bin; we use the middle of the bin. */
-export function parseColormap(xml: string): ColorEntry[] {
-  const out: ColorEntry[] = [];
-  for (const [tag] of xml.matchAll(/<ColorMapEntry [^>]*>/g)) {
-    if (/nodata="true"|transparent="true"/.test(tag)) continue;
-    const rgb = /rgb="(\d+),(\d+),(\d+)"/.exec(tag);
-    const range = / value="[[(]([^,]+),([^\])]+)[\])]"/.exec(tag);
-    if (!rgb || !range) continue;
-    const lo = Number(range[1]);
-    const hi = Number(range[2]);
-    // The first and last bins are open-ended.
-    const temp = Number.isFinite(lo) && Number.isFinite(hi) ? (lo + hi) / 2 : Number.isFinite(lo) ? lo : hi;
-    out.push({ rgb: [+rgb[1], +rgb[2], +rgb[3]], temp });
+/** Longitude and latitude of a position in grid pixels, where pixel centres are at +0.5. */
+export const toLonLat = (grid: Grid, x: number, y: number): [number, number] => [
+  grid.west + (x - 0.5) * grid.step,
+  grid.north - (y - 0.5) * grid.step,
+];
+
+/** Ground width and height of one grid cell in km, for a given row. */
+export function cellKm(grid: Grid, row: number): [number, number] {
+  const dy = grid.step * 111.195;
+  return [dy * Math.cos(((grid.north - row * grid.step) * Math.PI) / 180), dy];
+}
+
+/** Push sea values a few cells under the land, so the colour reaches the drawn coastline. */
+export function underCoast(temps: Float32Array, width: number, height: number, cells = 4): Float32Array {
+  let out = temps.slice();
+  for (let pass = 0; pass < cells; pass++) {
+    const prev = out;
+    out = prev.slice();
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        if (!Number.isNaN(prev[i])) continue;
+        let sum = 0;
+        let n = 0;
+        for (const [xx, yy] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) {
+          if (xx < 0 || yy < 0 || xx >= width || yy >= height) continue;
+          const v = prev[yy * width + xx];
+          if (!Number.isNaN(v)) (sum += v), n++;
+        }
+        if (n) out[i] = sum / n;
+      }
   }
-  if (out.length < 100) throw new Error('NASA colour table could not be read');
   return out;
 }
 
-export function makeDecoder(entries: ColorEntry[]) {
-  const cache = new Map<number, number>();
-  return (r: number, g: number, b: number, a: number): number => {
-    if (a < 128) return NaN;
-    const key = (r << 16) | (g << 8) | b;
-    let temp = cache.get(key);
-    if (temp === undefined) {
-      let best = Infinity;
-      temp = NaN;
-      for (const e of entries) {
-        const d = (e.rgb[0] - r) ** 2 + (e.rgb[1] - g) ** 2 + (e.rgb[2] - b) ** 2;
-        if (d < best) {
-          best = d;
-          temp = e.temp;
-        }
-      }
-      if (best > 12) temp = NaN; // not a colour from the table
-      cache.set(key, temp);
+/** Colour-scale limits for the part of the grid on screen: 2nd to 98th percentile, at least 0.6 °C apart. */
+export function visibleRange(
+  grid: Grid,
+  view: { west: number; south: number; east: number; north: number },
+): [number, number] | undefined {
+  const clamp = (v: number, max: number) => Math.min(max, Math.max(0, v));
+  const c0 = clamp(Math.floor((view.west - grid.west) / grid.step), grid.width - 1);
+  const c1 = clamp(Math.ceil((view.east - grid.west) / grid.step), grid.width - 1);
+  const r0 = clamp(Math.floor((grid.north - view.north) / grid.step), grid.height - 1);
+  const r1 = clamp(Math.ceil((grid.north - view.south) / grid.step), grid.height - 1);
+  const stride = Math.max(1, Math.floor(Math.sqrt(((c1 - c0) * (r1 - r0)) / 20000)));
+  const found: number[] = [];
+  for (let r = r0; r <= r1; r += stride)
+    for (let c = c0; c <= c1; c += stride) {
+      const v = grid.values[r * grid.width + c];
+      if (v !== NODATA) found.push(v / 1000);
     }
-    return temp;
-  };
-}
-
-async function pixels(blob: Blob): Promise<ImageData> {
-  const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
-  const canvas = document.createElement('canvas');
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(bitmap, 0, 0);
-  return ctx.getImageData(0, 0, canvas.width, canvas.height);
-}
-
-/** Download one day for the whole area. Returns null if NASA has not published that date. */
-export async function fetchDay(
-  date: string,
-  decode: ReturnType<typeof makeDecoder>,
-  onBytes: (n: number) => void,
-): Promise<Grid | null> {
-  const x0 = Math.floor(lonToX(AREA.west));
-  const x1 = Math.ceil(lonToX(AREA.east));
-  const y0 = Math.floor(latToY(AREA.north));
-  const y1 = Math.ceil(latToY(AREA.south));
-  const width = x1 - x0;
-  const height = y1 - y0;
-  // Web Mercator metres of the pixel edges, so each returned pixel is one grid cell.
-  const size = 40075016.685578488;
-  const mx = (x: number) => (x / WORLD - 0.5) * size;
-  const my = (y: number) => (0.5 - y / WORLD) * size;
-  const query = new URLSearchParams({
-    SERVICE: 'WMS', VERSION: '1.3.0', REQUEST: 'GetMap', LAYERS: SST_LAYER, STYLES: '', CRS: 'EPSG:3857',
-    BBOX: [mx(x0), my(y1), mx(x1), my(y0)].join(','), WIDTH: String(width), HEIGHT: String(height),
-    FORMAT: 'image/png', TRANSPARENT: 'TRUE', TIME: date,
-  });
-  const res = await fetch(`${SST_WMS}?${query}`, { cache: 'no-store' });
-  if (res.status === 404) return null;
-  if (!res.ok || !res.headers.get('content-type')?.startsWith('image/png')) throw new Error(`NASA image ${date}: HTTP ${res.status}`);
-  const blob = await res.blob();
-  onBytes(blob.size);
-  const img = await pixels(blob);
-  const temps = new Float32Array(width * height).fill(NaN);
-  let sea = 0;
-  for (let i = 0; i < temps.length; i++) {
-    temps[i] = decode(img.data[i * 4], img.data[i * 4 + 1], img.data[i * 4 + 2], img.data[i * 4 + 3]);
-    if (!Number.isNaN(temps[i])) sea++;
-  }
-  // A published but empty day is no use to anyone.
-  return sea > temps.length * 0.2 ? { width, height, x0, y0, temps } : null;
+  if (!found.length) return undefined;
+  found.sort((a, b) => a - b);
+  const lo = found[Math.floor((found.length - 1) * 0.02)];
+  const hi = found[Math.floor((found.length - 1) * 0.98)];
+  const pad = Math.max(0, 0.6 - (hi - lo)) / 2;
+  return [lo - pad, hi + pad];
 }

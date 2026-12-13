@@ -1,12 +1,14 @@
 import type * as maplibregl from 'maplibre-gl';
 import { registerSW } from 'virtual:pwa-register';
 import './style.css';
-import { BASEMAP_URL, BASEMAP_VERSION, DAYS, SST_COLORMAP } from './config';
+import { BASEMAP_URL, BASEMAP_VERSION, DAYS } from './config';
 import { findBreaks, isotherm, smooth, type Line } from './fronts';
 import { createMap } from './map';
 import { startGps } from './gps';
 import { startMarks } from './marks';
-import { fetchDay, kmPerPixel, latToY, lonToX, makeDecoder, parseColormap, xToLon, yToLat, type Grid } from './sst';
+import { fetchGrid, latestTime } from './noaa';
+import { cellKm, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
+import { PALETTE, SstLayer } from './sstLayer';
 import { get, put, type Trip } from './store';
 
 registerSW({ immediate: true });
@@ -14,91 +16,46 @@ registerSW({ immediate: true });
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const DAY_MS = 86_400_000;
 const STRENGTH: Record<string, number> = { strong: 0.12, normal: 0.07, faint: 0.04 }; // °C per km
-const RAMP = ['#30123b', '#4454c4', '#4490fe', '#1fc8de', '#29efa2', '#7dff56', '#c1f334', '#f1ca3a', '#fe922a', '#ea4f0d', '#7a0403'];
-const RGB = RAMP.map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)));
 const dateLabel = (date: string) =>
   new Date(`${date}T00:00:00Z`).toLocaleDateString('en-NZ', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 
-let trip = await get<Trip>('trip');
+const saved = await get<Trip>('trip');
+let trip = saved?.format === 2 ? saved : undefined;
 let day = 0;
-let range: [number, number] = [14, 22];
 const savedBase = await get<{ version: string; data: ArrayBuffer }>('basemap');
 const map = createMap(savedBase?.data);
+const sstLayer = new SstLayer();
 
-/** One colour scale for all downloaded days, stretched to what is actually there. */
+/** Stretch the colours to the water on screen. */
 function stretch() {
-  const all: number[] = [];
-  for (const d of trip?.days ?? []) for (let i = 0; i < d.grid.temps.length; i += 7) if (!Number.isNaN(d.grid.temps[i])) all.push(d.grid.temps[i]);
-  if (!all.length) return;
-  all.sort((a, b) => a - b);
-  const lo = Math.floor(all[Math.floor(all.length * 0.01)] * 2) / 2;
-  const hi = Math.ceil(all[Math.floor(all.length * 0.99)] * 2) / 2;
-  range = [lo, Math.max(hi, lo + 1)];
+  const current = trip?.days[day];
+  if (!current) return;
+  const b = map.getBounds();
+  const range = visibleRange(current.grid, { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
+  if (!range) return;
+  sstLayer.setRange(range);
   $('legend').hidden = false;
-  $('ramp').style.background = `linear-gradient(90deg, ${RAMP.join(',')})`;
-  $('lo').textContent = `${range[0]}°`;
-  $('mid').textContent = `${(range[0] + range[1]) / 2} °C`;
-  $('hi').textContent = `${range[1]}°`;
+  $('ramp').style.background = `linear-gradient(90deg, ${PALETTE.join(',')})`;
+  $('lo').textContent = `${range[0].toFixed(1)}°`;
+  $('mid').textContent = `${((range[0] + range[1]) / 2).toFixed(1)} °C`;
+  $('hi').textContent = `${range[1].toFixed(1)}°`;
 }
 
 function paintSst(grid: Grid) {
-  const canvas = document.createElement('canvas');
-  canvas.width = grid.width;
-  canvas.height = grid.height;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(grid.width, grid.height);
-  for (let i = 0; i < grid.temps.length; i++) {
-    const t = grid.temps[i];
-    if (Number.isNaN(t)) continue;
-    const f = Math.min(1, Math.max(0, (t - range[0]) / (range[1] - range[0]))) * (RGB.length - 1);
-    const n = Math.min(RGB.length - 2, Math.floor(f));
-    for (let c = 0; c < 3; c++) img.data[i * 4 + c] = RGB[n][c] + (f - n) * (RGB[n + 1][c] - RGB[n][c]);
-    img.data[i * 4 + 3] = 255;
-  }
-  // Spread colour two pixels under the coastline so there is no gap between sea and land.
-  for (let pass = 0; pass < 2; pass++) {
-    const prev = img.data.slice();
-    for (let i = 0; i < grid.temps.length; i++) {
-      if (prev[i * 4 + 3]) continue;
-      for (const j of [i - 1, i + 1, i - grid.width, i + grid.width])
-        if (prev[j * 4 + 3]) {
-          img.data.set(prev.subarray(j * 4, j * 4 + 4), i * 4);
-          break;
-        }
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const w = xToLon(grid.x0);
-  const e = xToLon(grid.x0 + grid.width);
-  const n = yToLat(grid.y0);
-  const s = yToLat(grid.y0 + grid.height);
-  const image = { url: canvas.toDataURL(), coordinates: [[w, n], [e, n], [e, s], [w, s]] as maplibregl.Coordinates };
-  const source = map.getSource('sst') as maplibregl.ImageSource | undefined;
-  if (source) return void source.updateImage(image);
-  // Added only once there is a picture, just above the sea colour and below the land.
-  map.addSource('sst', { type: 'image', ...image });
-  map.addLayer(
-    {
-      id: 'sst', type: 'raster', source: 'sst',
-      paint: { 'raster-fade-duration': 0, 'raster-opacity': Number($<HTMLInputElement>('sst-opacity').value) },
-    },
-    map.getStyle().layers[1].id,
-  );
+  sstLayer.setData(grid, underCoast(toCelsius(grid), grid.width, grid.height));
+  stretch();
 }
 
 const toGeo = (grid: Grid, lines: Line[]): GeoJSON.Feature => ({
   type: 'Feature',
   properties: {},
-  geometry: {
-    type: 'MultiLineString',
-    coordinates: lines.map((l) => l.map(([x, y]) => [xToLon(grid.x0 + x), yToLat(grid.y0 + y)])),
-  },
+  geometry: { type: 'MultiLineString', coordinates: lines.map((l) => l.map(([x, y]) => toLonLat(grid, x, y))) },
 });
 
 function drawBreaks(grid: Grid) {
   const strong = STRENGTH[$<HTMLSelectElement>('strength').value];
-  const lines = findBreaks(grid.temps, grid.width, grid.height, (row) => kmPerPixel(grid, row), {
+  const lines = findBreaks(toCelsius(grid), grid.width, grid.height, (row) => cellKm(grid, row), {
     strong, weak: strong / 2, minLengthKm: 8, sigma: 1.5,
   });
   (map.getSource('breaks') as maplibregl.GeoJSONSource).setData(toGeo(grid, lines));
@@ -106,7 +63,7 @@ function drawBreaks(grid: Grid) {
 
 function drawIsotherms(grid: Grid) {
   const levels = $<HTMLInputElement>('levels').value.split(/[,\s]+/).map(Number).filter((n) => n > 0);
-  const soft = smooth(grid.temps, grid.width, grid.height, 1);
+  const soft = smooth(toCelsius(grid), grid.width, grid.height, 1);
   const lines = levels.flatMap((level) => isotherm(soft, grid.width, grid.height, level));
   (map.getSource('isotherms') as maplibregl.GeoJSONSource).setData(toGeo(grid, lines));
 }
@@ -117,7 +74,6 @@ function showDay() {
   $('date').textContent = current ? `Sea temperature: ${dateLabel(current.date)}` : 'No temperature data yet';
   if (!current) return;
   paintSst(current.grid);
-  map.setLayoutProperty('sst', 'visibility', $<HTMLInputElement>('sst-on').checked ? 'visible' : 'none');
   drawBreaks(current.grid);
   drawIsotherms(current.grid);
 }
@@ -144,7 +100,7 @@ async function showStatus() {
     }),
   );
   if (!trip) {
-    status.textContent = 'Not ready for offline. Tap “Download for trip” while you have internet.';
+    status.textContent = saved ? 'This update stores real temperatures. Tap “Download for trip” again.' : 'Not ready for offline. Tap “Download for trip” while you have internet.';
     status.className = 'warn';
     return;
   }
@@ -189,32 +145,24 @@ async function download() {
       await put('basemap', base);
     } else bytes += base.data.byteLength;
 
-    say('temperature colour table');
-    const table = await fetch(SST_COLORMAP, { cache: 'no-store' });
-    if (!table.ok) throw new Error(`NASA colour table: HTTP ${table.status}`);
-    const decode = makeDecoder(parseColormap(await table.text()));
-
+    say('the latest date from NOAA');
+    const newest = Date.parse(await latestTime());
     const days: Trip['days'] = [];
-    // NASA publishes a day or two late, so walk back from today until we have enough days.
-    for (let back = 0; back < 10 && days.length < DAYS; back++) {
-      const date = new Date(Date.now() - back * DAY_MS).toISOString().slice(0, 10);
-      say(`temperature for ${dateLabel(date)}`);
-      // A missing date can also show up as a blocked request, so one failure is not fatal.
-      const grid = await fetchDay(date, decode, (n) => (bytes += n)).catch((e) => {
-        if (back > 3) throw e;
-        return null;
-      });
-      if (grid) days.push({ date, grid });
+    for (let back = 0; back < DAYS; back++) {
+      const time = new Date(newest - back * DAY_MS).toISOString().replace('.000Z', 'Z');
+      const date = time.slice(0, 10);
+      say(`temperature for ${dateLabel(date)} (${back + 1} of ${DAYS})`);
+      const grid = await fetchGrid(time);
+      bytes += grid.values.byteLength;
+      days.push({ date, grid });
     }
-    if (days.length < DAYS) throw new Error(`only ${days.length} of ${DAYS} days are available`);
 
-    const next: Trip = { downloadedAt: Date.now(), bytes, days };
+    const next: Trip = { format: 2, downloadedAt: Date.now(), bytes, days };
     await put('trip', next); // replaces the old download only now that everything arrived
     trip = next;
     day = 0;
     // The first time, reload so the map reads the saved copy instead of the web.
     if (!savedBase) return location.reload();
-    stretch();
     void showStatus();
     showDay();
   } catch (e) {
@@ -228,13 +176,8 @@ async function download() {
 /** Temperature under a point on the day being shown. */
 function temperatureAt([lon, lat]: [number, number]) {
   const current = trip?.days[day];
-  if (!current) return undefined;
-  const { grid } = current;
-  const col = Math.floor(lonToX(lon) - grid.x0);
-  const row = Math.floor(latToY(lat) - grid.y0);
-  if (col < 0 || col >= grid.width || row < 0 || row >= grid.height) return undefined;
-  const t = grid.temps[row * grid.width + col];
-  return Number.isNaN(t) ? undefined : `${t.toFixed(1)} °C on ${dateLabel(current.date)}`;
+  const t = current && valueAt(current.grid, lon, lat);
+  return current && t !== undefined ? `${t.toFixed(2)} °C on ${dateLabel(current.date)}` : undefined;
 }
 
 function wireNight() {
@@ -248,6 +191,9 @@ function wireNight() {
   button.addEventListener('click', () => set(!document.documentElement.classList.contains('night')));
 }
 
+const applySstOpacity = () =>
+  sstLayer.setOpacity($<HTMLInputElement>('sst-on').checked ? Number($<HTMLInputElement>('sst-opacity').value) : 0);
+
 function wireControls() {
   wireNight();
   const toggle = (box: string, ids: string[]) =>
@@ -255,12 +201,12 @@ function wireControls() {
       const visibility = (e.target as HTMLInputElement).checked ? 'visible' : 'none';
       for (const id of ids) if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', visibility);
     });
-  toggle('sst-on', ['sst']);
+  $<HTMLInputElement>('sst-on').addEventListener('change', applySstOpacity);
   toggle('breaks-on', ['breaks', 'breaks-casing']);
   toggle('seamarks-on', ['seamarks', 'seamark-names']);
   const opacity = (slider: string, apply: (v: number) => void) =>
     $<HTMLInputElement>(slider).addEventListener('input', (e) => apply(Number((e.target as HTMLInputElement).value)));
-  opacity('sst-opacity', (v) => map.getLayer('sst') && map.setPaintProperty('sst', 'raster-opacity', v));
+  opacity('sst-opacity', applySstOpacity);
   opacity('breaks-opacity', (v) => {
     map.setPaintProperty('breaks', 'line-opacity', v);
     map.setPaintProperty('breaks-casing', 'line-opacity', v);
@@ -281,9 +227,11 @@ function wireControls() {
 }
 
 wireControls();
-stretch();
 void showStatus();
 map.on('load', () => {
+  // Above the sea colour, below the land.
+  map.addLayer(sstLayer, map.getStyle().layers[1].id);
+  map.on('moveend', stretch);
   showDay();
   void startGps(map);
   void startMarks(map, temperatureAt);
