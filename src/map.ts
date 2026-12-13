@@ -73,6 +73,7 @@ function style(key: string): maplibregl.StyleSpecification {
         url: `pmtiles://${key}`,
         attribution: '© OpenStreetMap, Protomaps · SST: NASA JPL MUR via NOAA ERDDAP',
       },
+      contours: { type: 'geojson', data: asset('contours.geojson'), attribution: 'Depth contours: LINZ, CC BY 4.0' },
       breaks: geo(),
       isotherms: geo(),
       'break-labels': geo(),
@@ -86,6 +87,13 @@ function style(key: string): maplibregl.StyleSpecification {
     layers: [
       { id: 'sea', type: 'background', paint: { 'background-color': '#0d2230' } },
       ...base.slice(0, firstLabel),
+      ...(['far', 'near'] as const).map((band): maplibregl.LayerSpecification => ({
+        id: `contours-${band}`, type: 'line', source: 'contours',
+        ...(band === 'far' ? { maxzoom: 8 } : { minzoom: 8 }),
+        filter: ['==', ['get', 'band'], band],
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#04101c', 'line-opacity': 0.7, 'line-width': ['match', ['get', 'depth'], [200, 1000], 1.8, 1] },
+      })),
       {
         id: 'isotherms', type: 'line', source: 'isotherms', layout: { 'line-join': 'round' },
         paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.75, 'line-dasharray': [4, 4] },
@@ -128,6 +136,12 @@ function style(key: string): maplibregl.StyleSpecification {
         id: 'isotherm-names', type: 'symbol', source: 'isotherms',
         layout: { 'symbol-placement': 'line', 'symbol-spacing': 350, 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Medium'], 'text-size': 13 },
         paint: { 'text-color': '#ffffff', 'text-halo-color': '#06121c', 'text-halo-width': 1.5 },
+      },
+      {
+        id: 'contour-names', type: 'symbol', source: 'contours', minzoom: 7,
+        filter: ['step', ['zoom'], ['==', ['get', 'band'], 'far'], 8, ['==', ['get', 'band'], 'near']],
+        layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Medium'], 'text-size': 13 },
+        paint: { 'text-color': '#04101c', 'text-halo-color': 'rgba(255, 255, 255, 0.6)', 'text-halo-width': 1.2 },
       },
       {
         id: 'break-labels', type: 'symbol', source: 'break-labels',

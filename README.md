@@ -22,6 +22,7 @@ Tap the **target button** once to allow the compass, and turn on **Settings (cog
 - **Waypoint** drops one at the boat; **press and hold** the chart drops one there. Tap it to rename or delete it.
 - **Measure**: tap two or more points. Tap Measure again to finish.
 - **N-UP / C-UP**: north up, or your course up with the chart following you.
+- **Depth contours** (in Layers, on to start): 5 to 2000 m, labelled. Zoomed right out only the deeper lines show.
 - **Layers**: temperature, breaks and their strength, isotherms, seamarks, track.
 - **Settings → Export GPX → Save GPX file** shares your waypoints and tracks, for Files, AirDrop or your chartplotter.
 
@@ -40,6 +41,7 @@ Flight mode on → close the app completely (swipe it away) → reopen from the 
 - Temperature: NASA JPL MUR values from NOAA ERDDAP, daily, 0.01° (about 1 km), **about 2 days behind**. It fills cloud gaps, so it is smoothed.
 - NOAA's server only allows a browser to read it by running a small script from NOAA. The app does that in a sealed frame with no access to your saved data.
 - Breaks: worked out in the app from that temperature when you download. The figure on a line is the warm side minus the cold side, each about 8 km out. Strong is 1 °C or more, medium 0.5–1 °C. Lines under 3 nm are dropped. Sharp or weak fronts can be softened or missed.
+- Depth contours: © LINZ (Toitū Te Whenua), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), from their 1:90,000–1:350,000 (and, zoomed out, broader) hydrographic data, simplified. **Not a chart and not for navigation**: they can miss rocks and shoals.
 - Map and seamarks: © OpenStreetMap contributors (ODbL), map tiles by Protomaps. Seamarks are not an official chart.
 
 ## Change the app
@@ -52,4 +54,4 @@ npm test
 ```bash
 npm run deploy
 ```
-Refresh the seamarks with `node scripts/seamarks.mjs`. The full spec and its Python work are on the local `full-version` branch.
+Refresh the depth contours with `python3 scripts/contours.py` (needs `LINZ_API_KEY` in `.env`). Refresh the seamarks with `node scripts/seamarks.mjs`. The full spec and its Python work are on the local `full-version` branch.

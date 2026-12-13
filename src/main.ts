@@ -123,6 +123,15 @@ function drawIsotherms() {
   });
 }
 
+/** Dark lines read best by day; on the red night screen they need to be light. */
+function contourLook() {
+  if (!map.getLayer('contour-names')) return;
+  const night = document.documentElement.classList.contains('night');
+  for (const id of ['contours-far', 'contours-near']) map.setPaintProperty(id, 'line-color', night ? '#b0b0b0' : '#04101c');
+  map.setPaintProperty('contour-names', 'text-color', night ? '#c8c8c8' : '#04101c');
+  map.setPaintProperty('contour-names', 'text-halo-color', night ? '#000000' : 'rgba(255, 255, 255, 0.6)');
+}
+
 function showDay() {
   helm.clear();
   document.querySelectorAll<HTMLButtonElement>('#days button').forEach((b) => b.classList.toggle('on', Number(b.dataset.day) === day));
@@ -316,6 +325,7 @@ type Paint = Parameters<maplibregl.Map["setPaintProperty"]>[1];
 const LAYERS: Record<string, [layer: string, property: Paint, full: number][]> = {
   breaks: [['breaks', 'line-opacity', 1], ['breaks-casing', 'line-opacity', 0.7], ['break-labels', 'text-opacity', 1], ['break-labels', 'icon-opacity', 1]],
   iso: [['isotherms', 'line-opacity', 0.75], ['isotherm-names', 'text-opacity', 1]],
+  depth: [['contours-far', 'line-opacity', 0.7], ['contours-near', 'line-opacity', 0.7], ['contour-names', 'text-opacity', 1]],
   seamarks: [['seamarks', 'circle-opacity', 1], ['seamarks', 'circle-stroke-opacity', 1], ['seamark-names', 'text-opacity', 1]],
   track: [['track', 'line-opacity', 1]],
 };
@@ -359,6 +369,7 @@ function setNight(night: boolean) {
   document.documentElement.classList.toggle('night', night);
   localStorage.setItem('night', night ? '1' : '');
   sstLayer.setPalette(night ? NIGHT_PALETTE : PALETTE);
+  contourLook();
 }
 
 const applyLayers = wireLayers();
@@ -386,6 +397,7 @@ map.on('load', async () => {
   // Above the sea colour, below the land.
   map.addLayer(sstLayer, map.getStyle().layers[1].id);
   applyLayers();
+  contourLook();
   map.on('moveend', () => {
     stretch();
     labelBreaks();
