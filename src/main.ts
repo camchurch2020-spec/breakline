@@ -14,6 +14,7 @@ import { createHelm } from './helm';
 import { currentBoat, startGps, wakeLock } from './gps';
 import { hourName, startMarks, type Reading } from './marks';
 import { fetchSatellite, readingTime } from './satellite';
+import { contourLines, currentArrows, fetchOcean, fieldAt, flow } from './ocean';
 import { fetchGrid, latestTime } from './noaa';
 import { gradientAt, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
 import { NIGHT_PALETTE, PALETTE, SstLayer } from './sstLayer';
@@ -38,6 +39,10 @@ const savedBase = await get<{ version: string; data: ArrayBuffer }>('basemap');
 const map = createMap(savedBase?.data);
 const sstLayer = new SstLayer();
 const satLayer = new SstLayer('satellite');
+const chlLayer = new SstLayer('chlorophyll');
+// Clear blue water through to green, on a logarithmic scale.
+const CHL_PALETTE = ['#0b2a8a', '#1557b0', '#1d86b8', '#27a99a', '#4fbf6a', '#9ccc3c', '#e0d030', '#c98a1e'];
+const CHL_RANGE: [number, number] = [Math.log10(0.05), Math.log10(3)];
 type Day = NonNullable<typeof trip>['days'][number];
 const shownDay = (): Day | undefined => trip?.days[day];
 
@@ -61,6 +66,62 @@ function satLook() {
   }
 }
 
+const chlColour = () => (input('chl-colour').checked ? trip?.ocean?.chlorophyll : undefined);
+
+/** Chlorophyll as a colour takes the place of temperature. */
+function chlLook() {
+  if (!map.getLayer('chlorophyll')) return;
+  const shown = chlColour();
+  chlLayer.setOpacity(shown ? Number(input('chl-opacity').value) : 0);
+  if (shown) {
+    chlLayer.setData(shown.field, shown.field.values.map((v) => (Number.isNaN(v) ? NaN : Math.log10(Math.max(v, 0.01)))));
+    chlLayer.setRange(CHL_RANGE);
+    sstLayer.setOpacity(0);
+    satLayer.setOpacity(0);
+  }
+  $('legend').hidden = !trip;
+  $('ramp').style.background = `linear-gradient(0deg, ${(shown ? CHL_PALETTE : PALETTE).join(',')})`;
+}
+
+function drawOcean() {
+  const ocean = trip?.ocean;
+  const set = (id: string, data?: GeoJSON.FeatureCollection) =>
+    (map.getSource(id) as maplibregl.GeoJSONSource).setData(data ?? { type: 'FeatureCollection', features: [] });
+  // Every 5 cm from 30 below to 50 above usual.
+  const heights = Array.from({ length: 17 }, (_, i) => (i - 6) * 0.05);
+  set('height-lines', ocean?.height && contourLines(ocean.height.field, heights, (m) => `${m > 0.001 ? '+' : ''}${Math.round(m * 100)} cm`));
+  set('chl-lines', ocean?.chlorophyll && contourLines(ocean.chlorophyll.field, [0.2, 0.5, 1], (v) => `chl ${v}`));
+  set('currents', ocean?.current && currentArrows(ocean.current));
+  const dated = (id: string, iso: string | undefined, what: string) =>
+    ($(id).textContent = iso ? `${what} Newest ${dayName(iso.slice(0, 10))}.` : 'Tap Download to get this.');
+  dated('height-date', ocean?.height?.newest, 'Lines every 5 cm; dashed is lower than usual.');
+  dated('current-date', ocean?.current?.newest, 'Worked out from sea height, so no tide or wind drift.');
+  dated('chl-date', ocean?.chlorophyll?.newest, 'Lines at 0.2, 0.5 and 1 mg/m³, from the last 7 days.');
+}
+
+/** What the ocean layers that are switched on say about a point. */
+function oceanAt(lon: number, lat: number): string[] {
+  const ocean = trip?.ocean;
+  const lines: string[] = [];
+  if (ocean?.chlorophyll && (input('chl-on').checked || input('chl-colour').checked)) {
+    const v = fieldAt(ocean.chlorophyll.field, lon, lat);
+    lines.push(v === undefined ? 'Chlorophyll: no reading' : `Chlorophyll ${v.toFixed(2)} mg/m³`);
+  }
+  if (ocean?.height && input('height-on').checked) {
+    const v = fieldAt(ocean.height.field, lon, lat);
+    if (v !== undefined) lines.push(`Sea height ${v > 0 ? '+' : ''}${Math.round(v * 100)} cm`);
+  }
+  if (ocean?.current && input('current-on').checked) {
+    const u = fieldAt(ocean.current.east, lon, lat);
+    const v = fieldAt(ocean.current.north, lon, lat);
+    if (u !== undefined && v !== undefined) {
+      const { knots, toward } = flow(u, v);
+      lines.push(`Current ${knots.toFixed(1)} kn toward ${bearingLabel(toward)}`);
+    }
+  }
+  return lines;
+}
+
 /** Stretch the colours to the water on screen. */
 function stretch() {
   const current = shownDay();
@@ -71,9 +132,10 @@ function stretch() {
   sstLayer.setRange(range);
   satLayer.setRange(range);
   $('legend').hidden = false;
-  $('hi').textContent = `${range[1].toFixed(1)}°`;
-  $('mid').textContent = `${((range[0] + range[1]) / 2).toFixed(1)}°`;
-  $('lo').textContent = `${range[0].toFixed(1)}°`;
+  const chl = chlColour();
+  $('hi').textContent = chl ? '3' : `${range[1].toFixed(1)}°`;
+  $('mid').textContent = chl ? '0.4' : `${((range[0] + range[1]) / 2).toFixed(1)}°`;
+  $('lo').textContent = chl ? '0.05' : `${range[0].toFixed(1)}°`;
   $('helm-lo').textContent = `${range[0].toFixed(1)}°`;
   $('helm-hi').textContent = `${range[1].toFixed(1)}°`;
 }
@@ -174,6 +236,7 @@ function read([lon, lat]: LonLat): Reading {
     temp: valueAt(grid, lon, lat),
     gradient: gradientAt(grid, lon, lat),
     satellite: sat && { temp: valueAt(sat.grid, lon, lat), time: readingTime(sat, lon, lat) },
+    extra: oceanAt(lon, lat),
   };
 }
 
@@ -202,6 +265,8 @@ function updateBar() {
 // ---- Offline status and download ----
 let progress = '';
 let failure = '';
+/** True when only the extra layers missed out, not the temperatures. */
+const extrasOnly = () => failure.startsWith('not all');
 
 /** True once the app itself is saved for offline. Without that, saved data is no use. */
 async function appSaved(waitMs: number) {
@@ -220,7 +285,7 @@ async function showStatus() {
   const dataAge = trip ? (Date.parse(new Date().toLocaleDateString('en-CA')) - Date.parse(trip.days[0].date)) / DAY_MS : 0;
   const old = dataAge > 2 || downloadAge > 2;
   const [text, warn] = progress ? ['Downloading…', false]
-    : failure && !failure.startsWith('the satellite') ? ['Download failed', true]
+    : failure && !extrasOnly() ? ['Download failed', true]
     : !trip ? ['Not downloaded', true]
     : !app ? ['Not offline', true]
     : old ? ['Old data', true]
@@ -234,7 +299,7 @@ async function showStatus() {
 
   const lines = progress ? [progress]
     : [
-        ...(!failure ? [] : failure.startsWith('the satellite')
+        ...(!failure ? [] : extrasOnly()
           ? [`Note: ${failure}.`]
           : [`Download failed: ${failure}.${trip ? ' Your previous download is still here.' : ''}`]),
         ...(trip
@@ -311,18 +376,26 @@ async function download() {
       say('satellite picture');
       sat = await fetchSatellite((done, of) => say(`satellite picture (${done} of ${of})`));
     } catch {
-      failure = 'the satellite picture did not arrive; everything else did';
+      failure = 'satellite';
     }
     if (sat) bytes += sat.grid.values.byteLength + sat.from.byteLength;
 
-    const next: Trip = { format: 2, downloadedAt: Date.now(), bytes, days, satellite: sat };
+    const { ocean, missed } = await fetchOcean(trip?.ocean, say);
+    if (failure) missed.unshift('the satellite picture');
+    if (missed.length) failure = `not all layers arrived (missing: ${missed.join(', ')}); everything else did`;
+    for (const f of [ocean.height?.field, ocean.current?.east, ocean.current?.north, ocean.chlorophyll?.field])
+      bytes += f?.values.byteLength ?? 0;
+
+    const next: Trip = { format: 2, downloadedAt: Date.now(), bytes, days, satellite: sat, ocean };
     await put('trip', next); // replaces the old download only now that everything arrived
     trip = next;
     day = 0;
     // The first time, reload so the map reads the saved copy instead of the web.
     if (!savedBase) return location.reload();
     showDayButtons();
+    drawOcean();
     satLook();
+    chlLook();
     showDay();
   } catch (e) {
     failure = e instanceof Error ? e.message : String(e);
@@ -364,6 +437,9 @@ function remembered(id: string, apply: () => void) {
 /** Each layer: its map layers and the paint settings its opacity slider drives. */
 type Paint = Parameters<maplibregl.Map["setPaintProperty"]>[1];
 const LAYERS: Record<string, [layer: string, property: Paint, full: number][]> = {
+  chl: [['chl-lines', 'line-opacity', 1], ['chl-names', 'text-opacity', 1]],
+  height: [['height-lines', 'line-opacity', 1], ['height-names', 'text-opacity', 1]],
+  current: [['current-arrows', 'icon-opacity', 1], ['current-names', 'text-opacity', 1]],
   breaks: [['breaks', 'line-opacity', 1], ['breaks-casing', 'line-opacity', 0.7], ['break-labels', 'text-opacity', 1], ['break-labels', 'icon-opacity', 1]],
   iso: [['isotherms', 'line-opacity', 0.75], ['isotherm-names', 'text-opacity', 1]],
   depth: [['contours-far', 'line-opacity', 0.7], ['contours-near', 'line-opacity', 0.7], ['contour-names', 'text-opacity', 1]],
@@ -375,9 +451,10 @@ function wireLayers() {
   const apply: (() => void)[] = [];
   const colour = () => {
     satLook();
+    chlLook();
     stretch();
   };
-  for (const id of ['sst-on', 'sst-opacity', 'sat-on', 'sat-opacity']) apply.push(remembered(id, colour));
+  for (const id of ['sst-on', 'sst-opacity', 'sat-on', 'sat-opacity', 'chl-colour']) apply.push(remembered(id, colour));
   for (const [name, targets] of Object.entries(LAYERS)) {
     const update = () => {
       for (const [layer, property, full] of targets) {
@@ -388,6 +465,7 @@ function wireLayers() {
     };
     apply.push(remembered(`${name}-on`, update), remembered(`${name}-opacity`, update));
   }
+  input('chl-opacity').addEventListener('input', chlLook);
   remembered('strength', drawBreaks);
   remembered('levels', drawIsotherms);
   return () => apply.forEach((f) => f());
@@ -443,6 +521,8 @@ map.on('load', async () => {
   const belowLand = map.getStyle().layers[1].id;
   map.addLayer(sstLayer, belowLand);
   map.addLayer(satLayer, belowLand);
+  map.addLayer(chlLayer, belowLand);
+  chlLayer.setPalette(CHL_PALETTE);
   applyLayers();
   contourLook();
   map.on('moveend', () => {
@@ -452,6 +532,7 @@ map.on('load', async () => {
   // Touching the chart closes any open panel.
   map.on('click', () => openPanel(undefined));
   await ensureBreaks();
+  drawOcean();
   showDay();
   const marks = await startMarks(map, read);
   const boat = await startGps(map, (problem) => {

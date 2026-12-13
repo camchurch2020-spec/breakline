@@ -38,7 +38,7 @@ export function gradientAt(grid: Grid, lon: number, lat: number): number | undef
 }
 
 /** Longitude and latitude of a position in grid pixels, where pixel centres are at +0.5. */
-export const toLonLat = (grid: Grid, x: number, y: number): [number, number] => [
+export const toLonLat = (grid: Pick<Grid, 'west' | 'north' | 'step'>, x: number, y: number): [number, number] => [
   grid.west + (x - 0.5) * grid.step,
   grid.north - (y - 0.5) * grid.step,
 ];

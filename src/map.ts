@@ -48,6 +48,22 @@ function addPill(map: maplibregl.Map) {
   });
 }
 
+/** An arrow pointing north, turned by each current's direction. */
+function addArrow(map: maplibregl.Map) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 48;
+  const ctx = canvas.getContext('2d')!;
+  ctx.beginPath();
+  for (const [x, y] of [[24, 3], [37, 21], [28, 21], [28, 45], [20, 45], [20, 21], [11, 21]]) ctx.lineTo(x, y);
+  ctx.closePath();
+  ctx.strokeStyle = '#06121c';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  map.addImage('arrow', ctx.getImageData(0, 0, 48, 48), { pixelRatio: 2 });
+}
+
 function style(key: string): maplibregl.StyleSpecification {
   const flavor = namedFlavor('dark');
   const base = (layers('base', flavor, { lang: 'en' }) as maplibregl.LayerSpecification[])
@@ -71,9 +87,12 @@ function style(key: string): maplibregl.StyleSpecification {
       base: {
         type: 'vector',
         url: `pmtiles://${key}`,
-        attribution: '© OpenStreetMap, Protomaps · SST: NASA JPL MUR via NOAA ERDDAP',
+        attribution: '© OpenStreetMap, Protomaps · SST: NASA JPL MUR via NOAA ERDDAP · Sea height, currents, chlorophyll: NOAA, NASA',
       },
       contours: { type: 'geojson', data: asset('contours.geojson'), attribution: 'Depth contours: LINZ, CC BY 4.0' },
+      'chl-lines': geo(),
+      'height-lines': geo(),
+      currents: geo(),
       breaks: geo(),
       isotherms: geo(),
       'break-labels': geo(),
@@ -98,6 +117,30 @@ function style(key: string): maplibregl.StyleSpecification {
         id: 'isotherms', type: 'line', source: 'isotherms', layout: { 'line-join': 'round' },
         paint: { 'line-color': '#ffffff', 'line-width': 1, 'line-opacity': 0.75, 'line-dasharray': [4, 4] },
       },
+      // Below the line names, so arrows make way for them.
+      {
+        id: 'current-arrows', type: 'symbol', source: 'currents',
+        layout: {
+          visibility: 'none', 'icon-image': 'arrow', 'icon-rotate': ['get', 'toward'], 'icon-rotation-alignment': 'map',
+          // Longer arrows for faster water; crowded ones drop out until you zoom in.
+          'icon-size': ['interpolate', ['linear'], ['get', 'knots'], 0, 0.45, 2, 1.4], 'icon-padding': 8,
+        },
+      },
+      ...([['chl', '#0f7a2a'], ['height', '#5b1a8c']] as const).flatMap(([name, colour]): maplibregl.LayerSpecification[] => [
+        {
+          id: `${name}-lines`, type: 'line', source: `${name}-lines`, layout: { visibility: 'none', 'line-join': 'round' },
+          paint: {
+            'line-color': colour, 'line-width': 2.2,
+            // Sea lower than usual is dashed.
+            ...(name === 'height' ? { 'line-dasharray': ['step', ['get', 'level'], ['literal', [3, 2]], 0, ['literal', [1, 0]]] } : {}),
+          },
+        },
+        {
+          id: `${name}-names`, type: 'symbol', source: `${name}-lines`,
+          layout: { visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 300, 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Medium'], 'text-size': 12 },
+          paint: { 'text-color': '#ffffff', 'text-halo-color': colour, 'text-halo-width': 2 },
+        },
+      ]),
       {
         id: 'breaks-casing', type: 'line', source: 'breaks', layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#06121c', 'line-opacity': 0.7, 'line-width': breakWidth(2.5) },
@@ -142,6 +185,11 @@ function style(key: string): maplibregl.StyleSpecification {
         filter: ['step', ['zoom'], ['==', ['get', 'band'], 'far'], 8, ['==', ['get', 'band'], 'near']],
         layout: { 'symbol-placement': 'line', 'symbol-spacing': 320, 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Medium'], 'text-size': 13 },
         paint: { 'text-color': '#04101c', 'text-halo-color': 'rgba(255, 255, 255, 0.6)', 'text-halo-width': 1.2 },
+      },
+      {
+        id: 'current-names', type: 'symbol', source: 'currents', minzoom: 8,
+        layout: { visibility: 'none', 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 11, 'text-offset': [0, 2] },
+        paint: { 'text-color': '#ffffff', 'text-halo-color': '#06121c', 'text-halo-width': 1.2 },
       },
       {
         id: 'break-labels', type: 'symbol', source: 'break-labels',
@@ -202,7 +250,11 @@ export function createMap(saved: ArrayBuffer | undefined) {
     attributionControl: false,
   });
   map.touchZoomRotate.disableRotation();
-  map.on('styleimagemissing', (e) => e.id === 'pill' && !map.hasImage('pill') && addPill(map));
+  map.on('styleimagemissing', (e) => {
+    if (e.id === 'pill' && !map.hasImage('pill')) addPill(map);
+    if (e.id === 'arrow' && !map.hasImage('arrow')) addArrow(map);
+  });
+  map.once('load', () => !map.hasImage('arrow') && addArrow(map));
   map.once('load', () => !map.hasImage('pill') && addPill(map));
   map.addControl(new maplibregl.ScaleControl({ unit: 'nautical' }), 'bottom-left');
   map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');

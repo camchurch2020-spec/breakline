@@ -1,7 +1,10 @@
 // The temperature colour layer, drawn by the graphics chip: each screen pixel interpolates the four
 // nearest values (bilinear) and then looks up its colour, so it stays smooth at every zoom.
 import type * as maplibregl from 'maplibre-gl';
-import type { Grid } from './sst';
+import type { Grid as SstGrid } from './sst';
+
+/** Where the values sit; the values themselves come separately. */
+type Grid = Pick<SstGrid, 'width' | 'height' | 'west' | 'north' | 'step'>;
 
 export const PALETTE = ['#2554c7', '#2b8cbe', '#41b6a6', '#73c76b', '#c5dc5a', '#fde15a', '#fdae42', '#f4702f', '#d7301f', '#a50f26'];
 

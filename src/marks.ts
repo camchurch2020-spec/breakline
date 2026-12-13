@@ -19,6 +19,8 @@ export interface Reading {
   gradient?: number;
   /** Set while the satellite layer is showing. No temperature means cloud. */
   satellite?: { temp?: number; time?: number };
+  /** Lines of text for whichever ocean layers are showing. */
+  extra?: string[];
 }
 
 export const hourName = (time: number) => new Date(time).toLocaleString('en-NZ', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -211,7 +213,7 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
     const w = mark && waypoints.find((o) => o.id === mark.properties.id);
     if (w) return showWaypoint(w);
 
-    const { temp, gradient, satellite } = read(at);
+    const { temp, gradient, satellite, extra = [] } = read(at);
     const content = satellite
       ? [
           el('div', satellite.temp === undefined ? 'Cloud here' : degrees(satellite.temp), 'big'),
@@ -230,6 +232,7 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
       const strength = gradient === undefined ? '' : `Break ${gradient.toFixed(2)} °C/km · `;
       content.push(el('div', strength + range(boatPosition(), at), 'sub'));
     }
+    content.push(...extra.map((text) => el('div', text, 'sub')));
     show(at, content);
   });
 
