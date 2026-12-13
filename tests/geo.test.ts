@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bearing, bearingLabel, degMin, distanceNm, formatPosition, nearestOnLines, toGpx } from '../src/geo';
+import { bearing, bearingLabel, beyond, degMin, distanceNm, duration, formatPosition, nearestOnLines, toGpx } from '../src/geo';
 
 describe('distance and bearing', () => {
   it('gives about 60 nm for one degree of latitude', () => {
@@ -52,5 +52,20 @@ describe('screen formats and nearest break', () => {
     expect(found.nm).toBeCloseTo(0.1 * 60.04 * Math.cos((36 * Math.PI) / 180), 2);
     expect(found.bearing).toBeCloseTo(90, 1);
     expect(nearestOnLines([175, -36], [])).toBeUndefined();
+  });
+});
+
+describe('helm readouts', () => {
+  it('samples the far side of a break', () => {
+    const found = nearestOnLines([175, -36], [[[175.1, -36.2], [175.1, -35.8]]])!;
+    const [lon, lat] = beyond([175, -36], found, 8);
+    expect(lon).toBeGreaterThan(175.1); // we are west of the line, so "over" is east
+    expect(lat).toBeCloseTo(-36, 6);
+    expect(beyond([175.2, -36], found, 8)[0]).toBeLessThan(175.1);
+  });
+  it('gives time to run at the current speed', () => {
+    expect(duration(2.4, 7.5)).toBe('19 min');
+    expect(duration(7, 6.5)).toBe('1 h 05 min');
+    expect(duration(3, 0.2)).toBe('not moving');
   });
 });

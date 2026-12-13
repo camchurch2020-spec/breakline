@@ -23,7 +23,15 @@ Tap the **target button** once to allow the compass, and turn on **Settings (cog
 - **Measure**: tap two or more points. Tap Measure again to finish.
 - **N-UP / C-UP**: north up, or your course up with the chart following you.
 - **Layers**: temperature, breaks and their strength, isotherms, seamarks, track.
-- **Settings → Export GPX → Save GPX file** shares your waypoints and tracks, for Files, AirDrop or your chartplotter. Night mode is here too.
+- **Settings → Export GPX → Save GPX file** shares your waypoints and tracks, for Files, AirDrop or your chartplotter.
+
+## Night / helm mode
+Tap **Night** at the top right; **Day mode** (bottom right) goes back. The screen turns dim red with large readouts.
+- **Nearest break**: distance, true bearing and time at your current speed, with the temperature here and on the far side of the line.
+- **Mark fish** drops a waypoint at the boat.
+- **Go to break** draws a course line to the nearest **strong** break. Tap **Stop going** to clear it.
+
+Turn on **Screen stays on** before switching to night mode. A straight course line ignores land and hazards.
 
 ## Test it offline
 Flight mode on → close the app completely (swipe it away) → reopen from the home screen. The map, three days of temperature and the breaks should all be there.

@@ -5,6 +5,9 @@ import type { Grid } from './sst';
 
 export const PALETTE = ['#2554c7', '#2b8cbe', '#41b6a6', '#73c76b', '#c5dc5a', '#fde15a', '#fdae42', '#f4702f', '#d7301f', '#a50f26'];
 
+/** For helm mode: the screen is tinted red on top, so only dark-to-light matters here. */
+export const NIGHT_PALETTE = ['#2e2e2e', '#363636', '#3f3f3f', '#494949', '#545454', '#606060', '#6d6d6d', '#7b7b7b', '#898989', '#989898'];
+
 const VERTEX = `#version 300 es
 uniform mat4 u_matrix;
 in vec2 a_pos;
@@ -58,6 +61,14 @@ export class SstLayer implements maplibregl.CustomLayerInterface {
   private grid?: Grid;
   private range: [number, number] = [14, 22];
   private opacity = 1;
+  private palette = PALETTE;
+  private rampChanged = true;
+
+  setPalette(palette: string[]) {
+    this.palette = palette;
+    this.rampChanged = true;
+    this.map?.triggerRepaint();
+  }
 
   setData(grid: Grid, temps: Float32Array) {
     this.pending = { grid, temps };
@@ -88,17 +99,22 @@ export class SstLayer implements maplibregl.CustomLayerInterface {
     this.program = program;
     this.buffer = gl.createBuffer()!;
 
-    // 256-step colour strip from the palette.
+    this.ramp = gl.createTexture()!;
+    this.rampChanged = true;
+  }
+
+  /** A 256-step colour strip from the palette. */
+  private uploadRamp(gl: WebGL2RenderingContext) {
+    this.rampChanged = false;
     const canvas = document.createElement('canvas');
     canvas.width = 256;
     canvas.height = 1;
     const ctx = canvas.getContext('2d')!;
     const gradient = ctx.createLinearGradient(0, 0, 256, 0);
-    PALETTE.forEach((c, i) => gradient.addColorStop(i / (PALETTE.length - 1), c));
+    this.palette.forEach((c, i) => gradient.addColorStop(i / (this.palette.length - 1), c));
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 256, 1);
-    this.ramp = gl.createTexture()!;
-    gl.bindTexture(gl.TEXTURE_2D, this.ramp);
+    gl.bindTexture(gl.TEXTURE_2D, this.ramp!);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
     for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.LINEAR);
@@ -131,6 +147,7 @@ export class SstLayer implements maplibregl.CustomLayerInterface {
   render(context: WebGLRenderingContext | WebGL2RenderingContext, args: maplibregl.CustomRenderMethodInput) {
     const gl = context as WebGL2RenderingContext;
     if (this.pending) this.upload(gl);
+    if (this.rampChanged) this.uploadRamp(gl);
     const program = this.program!;
     if (!this.grid) return;
     const at = (name: string) => gl.getUniformLocation(program, name);

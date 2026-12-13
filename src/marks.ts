@@ -37,14 +37,22 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
     const p = map.project(anchor);
     cross.style.left = `${p.x}px`;
     cross.style.top = `${p.y}px`;
-    // Never over the toolbar, the data bar or the round buttons.
-    const top = $('toolbar').getBoundingClientRect().bottom + 8;
-    const bottom = $('databar').getBoundingClientRect().top - 8;
-    const right = $('tools').getBoundingClientRect().left - 8;
+    // Never over the bars or buttons.
+    const night = document.documentElement.classList.contains('night');
+    const top = night ? 8 : $('toolbar').getBoundingClientRect().bottom + 8;
+    const bottom = $(night ? 'helm-actions' : 'databar').getBoundingClientRect().top - 8;
+    const right = night ? window.innerWidth - 8 : $('tools').getBoundingClientRect().left - 8;
     const { offsetWidth: w, offsetHeight: h } = box;
     const x = p.x + 18 + w > right ? p.x - 18 - w : p.x + 18;
-    box.style.left = `${Math.max(8, Math.min(x, right - w))}px`;
-    box.style.top = `${Math.max(top, Math.min(p.y + 18, bottom - h))}px`;
+    const left = Math.max(8, Math.min(x, right - w));
+    let y = Math.max(top, Math.min(p.y + 18, bottom - h));
+    if (night)
+      for (const id of ['helm-card', 'helm-right']) {
+        const r = $(id).getBoundingClientRect();
+        if (left < r.right && left + w > r.left && y < r.bottom) y = r.bottom + 8;
+      }
+    box.style.left = `${left}px`;
+    box.style.top = `${y}px`;
   };
   const hide = () => {
     window.clearTimeout(timer);
@@ -107,6 +115,18 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
     const w: Waypoint = { id: crypto.randomUUID(), name: `WP${n}`, lon, lat, time: Date.now() };
     await save([...waypoints, w]);
     showWaypoint(w);
+  };
+
+  /** One tap at the helm: a waypoint at the boat, with no typing. */
+  const markFish = async () => {
+    const at = boatPosition();
+    if (!at) return false;
+    let n = 1;
+    while (waypoints.some((w) => w.name === `Fish ${n}`)) n++;
+    const name = `Fish ${n}`;
+    await save([...waypoints, { id: crypto.randomUUID(), name, lon: at[0], lat: at[1], time: Date.now() }]);
+    show(at, [el('div', `${name} marked`, 'big'), el('div', formatPosition(at, 'dm'), 'sub')], 4);
+    return true;
   };
 
   // ---- Measuring ----
@@ -239,4 +259,6 @@ export async function startMarks(map: maplibregl.Map, read: (at: LonLat) => Read
     reset();
     note.textContent = '';
   });
+
+  return { markFish, show, hide };
 }

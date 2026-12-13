@@ -80,6 +80,7 @@ function style(key: string): maplibregl.StyleSpecification {
       track: geo(),
       waypoints: geo(),
       course: geo(),
+      goto: geo(),
       measure: geo(),
     },
     layers: [
@@ -143,6 +144,14 @@ function style(key: string): maplibregl.StyleSpecification {
       {
         id: 'course', type: 'line', source: 'course',
         paint: { 'line-color': '#ffffff', 'line-width': 2, 'line-dasharray': [4, 3] },
+      },
+      {
+        id: 'goto', type: 'line', source: 'goto', filter: ['==', ['geometry-type'], 'LineString'],
+        paint: { 'line-color': '#ffffff', 'line-width': 3.5, 'line-dasharray': [3, 2] },
+      },
+      {
+        id: 'goto-target', type: 'circle', source: 'goto', filter: ['==', ['geometry-type'], 'Point'],
+        paint: { 'circle-radius': 15, 'circle-opacity': 0, 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 4 },
       },
       {
         id: 'measure', type: 'line', source: 'measure', filter: ['==', ['geometry-type'], 'LineString'],

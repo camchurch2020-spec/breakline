@@ -46,12 +46,21 @@ export function formatPosition([lon, lat]: LonLat, format: PositionFormat): stri
   return `${part(lat, 'N', 'S')} ${part(lon, 'E', 'W')}`;
 }
 
+export interface NearestPoint {
+  point: LonLat;
+  nm: number;
+  bearing: number;
+  /** Which line it is on, and the ends of the stretch of that line. */
+  line: number;
+  segment: [LonLat, LonLat];
+}
+
 /** The closest point on any of the lines. Flat-earth maths, good over fishing distances. */
-export function nearestOnLines(from: LonLat, lines: number[][][]): { point: LonLat; nm: number; bearing: number } | undefined {
+export function nearestOnLines(from: LonLat, lines: number[][][]): NearestPoint | undefined {
   const k = Math.cos(rad(from[1]));
   let best = Infinity;
-  let point: LonLat | undefined;
-  for (const line of lines)
+  let found: Pick<NearestPoint, 'point' | 'line' | 'segment'> | undefined;
+  lines.forEach((line, index) => {
     for (let i = 1; i < line.length; i++) {
       const ax = (line[i - 1][0] - from[0]) * k;
       const ay = line[i - 1][1] - from[1];
@@ -61,10 +70,34 @@ export function nearestOnLines(from: LonLat, lines: number[][][]): { point: LonL
       const d = (ax + t * dx) ** 2 + (ay + t * dy) ** 2;
       if (d < best) {
         best = d;
-        point = [from[0] + (ax + t * dx) / k, from[1] + ay + t * dy];
+        found = {
+          point: [from[0] + (ax + t * dx) / k, from[1] + ay + t * dy],
+          line: index,
+          segment: [line[i - 1] as LonLat, line[i] as LonLat],
+        };
       }
     }
-  return point && { point, nm: distanceNm(from, point), bearing: bearing(from, point) };
+  });
+  return found && { ...found, nm: distanceNm(from, found.point), bearing: bearing(from, found.point) };
+}
+
+/** A position `km` past the line, square to it, on the far side from `from`. */
+export function beyond(from: LonLat, { point, segment: [a, b] }: NearestPoint, km: number): LonLat {
+  const k = Math.cos(rad(point[1]));
+  const dx = (b[0] - a[0]) * k;
+  const dy = b[1] - a[1];
+  const length = Math.hypot(dx, dy) || 1;
+  const [nx, ny] = [-dy / length, dx / length];
+  const side = Math.sign((from[0] - point[0]) * k * nx + (from[1] - point[1]) * ny) || 1;
+  const d = (side * km) / 111.195;
+  return [point[0] - (nx * d) / k, point[1] - ny * d];
+}
+
+/** Time to cover `nm` at `knots`, such as "19 min" or "1 h 05 min". */
+export function duration(nm: number, knots: number): string {
+  if (knots < 0.5) return 'not moving';
+  const minutes = Math.round((nm / knots) * 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
 }
 
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

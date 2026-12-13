@@ -10,11 +10,12 @@ import { BREAKS_VERSION, detectBreaks, type BreakCollection } from './breaks';
 import { isotherm, smooth } from './fronts';
 import { bearingLabel, formatPosition, nearestOnLines, type LonLat, type PositionFormat } from './geo';
 import { createMap } from './map';
+import { createHelm } from './helm';
 import { currentBoat, startGps, wakeLock } from './gps';
 import { startMarks, type Reading } from './marks';
 import { fetchGrid, latestTime } from './noaa';
 import { gradientAt, toCelsius, toLonLat, underCoast, valueAt, visibleRange, type Grid } from './sst';
-import { PALETTE, SstLayer } from './sstLayer';
+import { NIGHT_PALETTE, PALETTE, SstLayer } from './sstLayer';
 import { get, put, type Trip } from './store';
 
 registerSW({ immediate: true });
@@ -51,6 +52,8 @@ function stretch() {
   $('hi').textContent = `${range[1].toFixed(1)}°`;
   $('mid').textContent = `${((range[0] + range[1]) / 2).toFixed(1)}°`;
   $('lo').textContent = `${range[0].toFixed(1)}°`;
+  $('helm-lo').textContent = `${range[0].toFixed(1)}°`;
+  $('helm-hi').textContent = `${range[1].toFixed(1)}°`;
 }
 
 // ---- Breaks and isotherms ----
@@ -69,6 +72,12 @@ const shownLines = (): BreakCollection['features'] =>
   (shownDay()?.breaks?.features ?? []).filter(
     (f) => strength() === 'all' || f.properties.class === 'strong' || (strength() === 'medium' && f.properties.class === 'medium'),
   );
+
+const helm = createHelm(map, {
+  shown: shownLines,
+  strong: () => (shownDay()?.breaks?.features ?? []).filter((f) => f.properties.class === 'strong'),
+  grid: () => shownDay()?.grid,
+});
 
 function drawBreaks() {
   (map.getSource('breaks') as maplibregl.GeoJSONSource).setData({ type: 'FeatureCollection', features: shownLines() });
@@ -115,6 +124,7 @@ function drawIsotherms() {
 }
 
 function showDay() {
+  helm.clear();
   document.querySelectorAll<HTMLButtonElement>('#days button').forEach((b) => b.classList.toggle('on', Number(b.dataset.day) === day));
   const current = shownDay();
   if (!current) return;
@@ -122,6 +132,7 @@ function showDay() {
   stretch();
   drawBreaks();
   drawIsotherms();
+  void showStatus();
 }
 
 function read([lon, lat]: LonLat): Reading {
@@ -147,6 +158,8 @@ function updateBar() {
   const nearest = boat && nearestOnLines(boat.at, shownLines().map((f) => f.geometry.coordinates));
   reading('nearest', nearest ? `${nearest.nm.toFixed(1)} nm` : '—', nearest ? ` ${bearingLabel(nearest.bearing)}` : '');
   $('position').textContent = boat ? formatPosition(boat.at, positionFormat) : (gpsProblem ?? 'Waiting for GPS');
+  helm.update();
+  if (!boat && gpsProblem) $('helm-course').textContent = gpsProblem;
 }
 
 // ---- Offline status and download ----
@@ -178,6 +191,9 @@ async function showStatus() {
   const chip = $('chip');
   chip.textContent = `${warn ? '⚠' : progress ? '↓' : '✓'} ${text}`;
   chip.classList.toggle('warn', warn as boolean);
+  $('helm-data').textContent = trip
+    ? `${dayName(shownDay()!.date)} · ${old ? '⚠ old data' : !app || progress || failure ? text.toLowerCase() : 'offline'}`
+    : text;
 
   const lines = progress ? [progress]
     : [
@@ -272,6 +288,7 @@ const PANELS = ['layers', 'settings', 'details'] as const;
 function openPanel(name: (typeof PANELS)[number] | undefined) {
   for (const id of PANELS) $(id).classList.toggle('open', id === name);
   $('layers-button').classList.toggle('on', name === 'layers');
+  $('helm-layers').classList.toggle('on', name === 'layers');
   $('settings-button').classList.toggle('on', name === 'settings');
   // A tap readout would sit half under the panel.
   if (name) $('readout').hidden = $('cross').hidden = true;
@@ -330,18 +347,24 @@ function wireSettings() {
   });
   awake.addEventListener('change', () => keep(awake.checked));
 
-  const night = input('night');
-  const setNight = () => {
-    document.documentElement.classList.toggle('night', night.checked);
-    localStorage.setItem('night', night.checked ? '1' : '');
-  };
-  night.checked = localStorage.getItem('night') === '1';
-  night.addEventListener('change', setNight);
-  setNight();
+}
+
+// ---- Night/helm mode ----
+function setNight(night: boolean) {
+  openPanel(undefined);
+  // Measuring and the course line have no off switch on the other screen.
+  if ($('measure').classList.contains('on')) $('measure').click();
+  helm.clear();
+  $('readout').hidden = $('cross').hidden = true;
+  document.documentElement.classList.toggle('night', night);
+  localStorage.setItem('night', night ? '1' : '');
+  sstLayer.setPalette(night ? NIGHT_PALETTE : PALETTE);
 }
 
 const applyLayers = wireLayers();
 wireSettings();
+if (localStorage.getItem('night') === '1') setNight(true);
+$('helm-layers').addEventListener('click', () => togglePanel('layers'));
 for (const id of ['waypoint', 'measure']) $(id).addEventListener('click', () => openPanel(undefined));
 $('layers-button').addEventListener('click', () => togglePanel('layers'));
 $('settings-button').addEventListener('click', () => togglePanel('settings'));
@@ -371,13 +394,35 @@ map.on('load', async () => {
   map.on('click', () => openPanel(undefined));
   await ensureBreaks();
   showDay();
-  void startMarks(map, read);
+  const marks = await startMarks(map, read);
   const boat = await startGps(map, (problem) => {
     gpsProblem = problem;
     updateBar();
   });
   $('centre').addEventListener('click', () => {
     if (!boat.centre()) updateBar();
+  });
+  /** A short message beside the boat, or in the middle of the screen. */
+  const say = (text: string) => {
+    const c = map.getCenter();
+    const note = Object.assign(document.createElement('div'), { textContent: text, className: 'big' });
+    marks.show(currentBoat()?.at ?? [c.lng, c.lat], [note], 4);
+  };
+  $('night-button').addEventListener('click', () => {
+    setNight(true);
+    boat.centre();
+  });
+  $('day-mode').addEventListener('click', () => setNight(false));
+  $('helm-centre').addEventListener('click', () => {
+    if (!boat.centre()) say('No GPS yet');
+  });
+  $('mark-fish').addEventListener('click', async () => {
+    if (!(await marks.markFish())) say('No GPS yet');
+  });
+  $('goto').addEventListener('click', () => {
+    marks.hide();
+    const problem = helm.toggle();
+    if (problem) say(problem);
   });
   const orient = $('orient');
   orient.addEventListener('click', () => {
