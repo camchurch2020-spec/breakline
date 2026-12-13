@@ -9,13 +9,14 @@
   <meta name="theme-color" content="#0b1520" />
   <link rel="apple-touch-icon" href="icon.png" />
   <title>Breakline</title>
-  <script type="module" crossorigin src="./assets/index-CiS_9X7W.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-C_sbKVLW.css">
+  <script type="module" crossorigin src="./assets/index-Amr1JbD7.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-D1cSFU6z.css">
 <link rel="manifest" href="./manifest.webmanifest"></head>
 <body>
   <div id="map"></div>
   <div id="cross" hidden></div>
   <div id="readout" hidden></div>
+  <div id="satnote" hidden></div>
 
   <header id="toolbar">
     <div class="group">
@@ -42,6 +43,11 @@
   </div>
 
   <aside id="layers" class="sheet">
+    <section>
+      <label class="switch"><span>Latest satellite</span><input type="checkbox" id="sat-on" /></label>
+      <input type="range" id="sat-opacity" min="0" max="1" step="0.05" value="1" aria-label="Latest satellite opacity" />
+      <div class="note">Last 24 hours of real readings. Blank is cloud. Break lines stay from the daily map.</div>
+    </section>
     <section>
       <label class="switch"><span>Sea temperature</span><input type="checkbox" id="sst-on" checked /></label>
       <input type="range" id="sst-opacity" min="0" max="1" step="0.05" value="1" aria-label="Sea temperature opacity" />
